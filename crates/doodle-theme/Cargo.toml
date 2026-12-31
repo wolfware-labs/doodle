@@ -1,6 +1,6 @@
 [package]
 name = "doodle-theme"
-description = "Palettes and visual styles for Doodle controls."
+description = "The palettes and looks beyond the defaults, and the types that choose them."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

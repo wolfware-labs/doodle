@@ -1,5 +1,7 @@
 # Doodle architecture
 
+This is the planned layout. The crates are empty today, and the table says what each one will hold. The gallery named in the dependency rules is also planned.
+
 | Layer | Crate | Holds | Must not know |
 |---|---|---|---|
 | 0 | `doodle-engine` | Logic with no user interface: scales, series, rows, masks, dates, colors | Artic, pixels, files, the clock |
@@ -9,7 +11,7 @@
 | 3 | `doodle-ui` (library name `doodle`) | Re-exports and the XAML address. No logic | |
 | dev | `doodle-test` (unpublished) | Test tools that any control crate can use | |
 
-Daylight is the default palette and Modern is the default look. Both belong in `doodle-core` so controls have defaults even when an app links no other palettes or looks.
+Daylight will be the default palette and Modern will be the default look. Both will live in `doodle-core`, so controls have defaults even when an app links no other palettes or looks.
 
 ## Dependency rules
 

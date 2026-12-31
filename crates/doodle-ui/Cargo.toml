@@ -1,6 +1,6 @@
 [package]
 name = "doodle-ui"
-description = "The public interface to Doodle controls for Artic applications."
+description = "Doodle, a UI controls library."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

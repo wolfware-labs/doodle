@@ -1,4 +1,4 @@
-//! The public interface to Doodle controls for Artic applications.
+//! Doodle, a UI controls library.
 
 #[cfg(test)]
 mod tests {

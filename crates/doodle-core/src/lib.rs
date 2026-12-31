@@ -1,4 +1,4 @@
-//! Shared property and theme declarations for Doodle.
+//! The shared vocabulary of Doodle: property groups, density, theme keys and control information.
 
 #[cfg(test)]
 mod tests {

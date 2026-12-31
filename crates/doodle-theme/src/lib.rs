@@ -1,4 +1,4 @@
-//! Palettes and visual styles for Doodle controls.
+//! The palettes and looks beyond the defaults, and the types that choose them.
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,6 @@
 [package]
 name = "doodle-core"
-description = "Shared property and theme declarations for Doodle."
+description = "The shared vocabulary of Doodle: property groups, density, theme keys and control information."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

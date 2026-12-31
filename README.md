@@ -1,6 +1,8 @@
 # Doodle
 
-Doodle is a Rust library for building user interfaces with [Artic](https://github.com/wolfware-labs/artic). This repository contains the initial workspace. The public package is `doodle-ui` and its Rust library name is `doodle`.
+Doodle is a UI controls library. It is at an early stage: this repository holds the workspace and no controls yet. [Artic](https://github.com/wolfware-labs/artic) is the framework it supports today.
+
+The package will be `doodle-ui` and its Rust library name is `doodle`. It is not on crates.io yet.
 
 ## Build locally
 

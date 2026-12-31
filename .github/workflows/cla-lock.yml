@@ -1,0 +1,24 @@
+name: Lock merged pull requests
+
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    timeout-minutes: 5
+    # Locking keeps the signing comments as they were at the merge.
+    if: github.event.pull_request.merged
+    steps:
+      - name: Lock the conversation
+        uses: wolfware-labs/cla-action@0a8475dd4f42a8ccb0971e542eeba0be2aed13e5 # on a merged close, only locks
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          lock-pullrequest-aftermerge: "true"
