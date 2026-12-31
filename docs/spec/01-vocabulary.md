@@ -10,7 +10,7 @@ Doodle builds its own controls on Artic primitives. In XAML, declare `xmlns:d="h
 
 A type uses every member of each set in its **Shared** column under [Control types](#control-types). Add those names to the type's own [properties](#properties) and [events](#events) to find all its Doodle members.
 
-A one-way binding reads from the app. A two-way binding also writes changes back to the app. A property marked two-way supports this, and the view still writes `Mode=TwoWay`. A read-only property reports a result that only the control can set. Events have no binding direction.
+A one-way binding reads from the app. A two-way binding also writes changes back to the app. A property marked two-way supports this, and the view still writes `Mode=TwoWay`. When the direction depends on the control's category, the cell gives both. A read-only property reports a result that only the control can set. Events have no binding direction.
 
 | Set | Name | Kind | Binding | Meaning |
 |---|---|---|---|---|
@@ -28,7 +28,7 @@ A one-way binding reads from the app. A two-way binding also writes changes back
 | `Scale` | `Minimum` | property | one-way | Lower limit or start of a scale. |
 | `Selected` | `Selected` | property | two-way | The current pick, the most recent of several, or the whole range in `Range`. |
 | `Selected` | `SelectedChanged` | event | - | The selection changed. |
-| `Value` | `Value` | property | one-way | The value shown or edited. Two-way on controls in the `Inputs` category, one-way on the others. |
+| `Value` | `Value` | property | one-way; two-way in `Inputs` | The value shown or edited. |
 | `Value` | `ValueChanged` | event | - | The value changed. |
 
 Every Doodle control has `Density`. It defaults to `Comfortable`. Pick `Compact` to fit more on screen or `Touch` for larger targets. Set `Density` on one control or `d:Theming.Density` on a parent. The two forms use the same key. Setting `Density` does not change Artic's controls.
@@ -287,7 +287,7 @@ A `Popover` or `Dialog` takes any element as content. Put the buttons in `Dialog
 
 Use `IsOpen` when the app can drive a panel. `MenuBar`, `MenuItem`, `Tabs` and `Breadcrumb` handle their own menus or overflow without this property. Escape closes the top panel and returns focus to its owner. After a press outside a drop-down, focus goes to the target of the press, or back to the owner if the target cannot take focus.
 
-Use `Command` for a single command that acts on a pick. Name other commands `<Action>Command`, as in `RetryCommand` and `UploadCommand`. End permission names in `able`, as in `Filterable` and `Closable`. Name a limit outside the `Scale` set `Maximum` or `Minimum` plus what it limits, as in `MaximumCount`, `MinimumSize` and `MaximumVisible`.
+Use `Command` for a single command that acts on a pick. Name other commands `<Action>Command`, as in `RetryCommand` and `UploadCommand`. End permission names in `able` or `ible`, as in `Filterable`, `Closable` and `Collapsible`. Name a limit outside the `Scale` set `Maximum` or `Minimum` plus what it limits, as in `MaximumCount`, `MinimumSize` and `MaximumVisible`.
 
 `GridColumn.Field` and a property whose name ends in `Field`, such as `TextField`, name a field of an item in `Items`. The `Field` set and the `Field` key prefix are about form fields instead.
 
