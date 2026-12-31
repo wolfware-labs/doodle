@@ -8,9 +8,10 @@ on:
 
 permissions: {}
 
-# One group per pull request.
+# Each pull request has one group for its own runs and one for its comments, so
+# a comment cannot replace a waiting pull request run.
 concurrency:
-  group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
+  group: cla-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number }}
   cancel-in-progress: false
 
 jobs:

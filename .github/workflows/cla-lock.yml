@@ -10,7 +10,6 @@ jobs:
   lock:
     runs-on: ubuntu-latest
     permissions:
-      issues: write
       pull-requests: write
     timeout-minutes: 5
     # Locking keeps the signing comments as they were at the merge.
