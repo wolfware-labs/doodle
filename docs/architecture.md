@@ -1,0 +1,27 @@
+# Doodle architecture
+
+This is the planned layout. The crates are empty today, and the table says what each one will hold. The gallery named in the dependency rules is also planned.
+
+| Layer | Crate | Holds | Must not know |
+|---|---|---|---|
+| 0 | `doodle-engine` | Logic with no user interface: scales, series, rows, masks, dates, colors | Artic, pixels, files, the clock |
+| 1 | `doodle-core` | The shared vocabulary: property groups, density, theme-key declarations, control information | Any one control, any palette or look but the defaults |
+| 2 | `doodle-theme` | The other palettes and looks, and the types that choose them | Any one control |
+| 2 | `doodle-controls` | The controls, one module per category | The palettes |
+| 3 | `doodle-ui` (library name `doodle`) | Re-exports and the XAML address. No logic | |
+| dev | `doodle-test` (unpublished) | Test tools that any control crate can use | |
+
+Daylight will be the default palette and Modern will be the default look. Both will live in `doodle-core`, so controls have defaults even when an app links no other palettes or looks.
+
+## Dependency rules
+
+- Normal, build and dev dependencies between numbered layers point to a lower layer.
+- A crate may depend on itself only as a dev-dependency to enable features for its own tests.
+- A numbered crate may use a dev crate only as a dev-dependency.
+- Every dependency on `doodle-test` must be a dev-dependency.
+- `doodle-test` cannot depend on `doodle-controls` or `doodle-ui`.
+- `doodle-engine` cannot depend on Artic, directly or indirectly, even in tests. It cannot use `doodle-test`.
+- `doodle-theme` and `doodle-controls` cannot depend on each other.
+- Only the gallery and dev-dependencies may use `artic-launch`, `artic-winit` or `artic-vello`.
+
+Add each new crate to the table when it joins the workspace. Keep all Artic dependencies on the same Git revision in the root manifest. Member crates inherit them with `workspace = true`. Two revisions would give the workspace incompatible copies of types such as `Property`.

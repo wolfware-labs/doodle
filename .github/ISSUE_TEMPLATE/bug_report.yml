@@ -1,0 +1,57 @@
+name: Bug report
+description: Report unexpected behavior in Doodle.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: A minimal example is the fastest way to a fix. Include the XAML and Rust code if they are involved.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Doodle revision
+      description: Paste the commit hash from your Doodle checkout.
+    validations:
+      required: true
+  - type: input
+    id: artic
+    attributes:
+      label: Artic revision
+      description: Paste the artic-core rev from the root Cargo.toml.
+    validations:
+      required: true
+  - type: dropdown
+    id: platforms
+    attributes:
+      label: Platforms
+      multiple: true
+      options:
+        - Windows
+        - macOS
+        - Linux (X11)
+        - Linux (Wayland)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: rust
+    attributes:
+      label: Rust version
+      description: "Paste the output of `rustc --version`."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error output
+      render: text
