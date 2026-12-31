@@ -14,9 +14,9 @@ Deny uses [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) 0.20.2 to ch
 
 | Job | Local command |
 | --- | --- |
-| Test (ubuntu-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked --workspace` |
-| Test (macos-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked --workspace` |
-| Test (windows-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked --workspace` |
+| Test (ubuntu-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture` then `cargo test --locked --workspace` |
+| Test (macos-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture` then `cargo test --locked --workspace` |
+| Test (windows-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture` then `cargo test --locked --workspace` |
 | Lint | `cargo fmt --all --check` then `cargo clippy --locked --workspace --all-targets -- -D warnings` |
 | Docs | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps` |
 | Deny | `cargo deny --locked check` |
@@ -26,6 +26,30 @@ For the Test jobs, set `ARTIC_REQUIRE_GPU=1` so image tests fail if they cannot 
 On Windows with a working GPU, leave `WGPU_BACKEND` and `WGPU_ADAPTER_NAME` unset. To use lavapipe there instead, install it first, as [Artic's setup action](https://github.com/wolfware-labs/artic/blob/33470c9f8c1409b266392192add072e8b51bc363/.github/actions/setup-lavapipe/action.yml) does. Then select it in PowerShell with `$env:WGPU_BACKEND = "vulkan"` and `$env:WGPU_ADAPTER_NAME = "llvmpipe"`.
 
 In PowerShell, set `$env:ARTIC_REQUIRE_GPU = "1"` before testing. For Docs, set `$env:RUSTDOCFLAGS = "-D warnings"` and run `cargo doc --locked --workspace --no-deps`.
+
+### Golden images and accessibility
+
+Start with [the swatch tests](crates/doodle-test/tests/harness.rs). Build the control and its children in the supplied tree. Return the root handle or node ID. In a separate test, pass the size and builder to `doodle_test::describe` and check the roles, labels, values and states in the returned tree. That test runs even without a GPU.
+
+For the image test, call `doodle_test::looks` inside `artic_vello::testing::with_renderer`. Check the result of `looks` inside the closure. Pass only an unavailable adapter to `artic_test::require::no_gpu`. Use `Matrix::Full` for a control's appearance and `Matrix::One` for cases independent of visual settings. Both currently run the default setting once.
+
+Pass `|stem| artic_test::golden!(stem)` to store each PNG in the calling crate's `tests/goldens` folder. The default allows up to 0.1% of pixels to differ. For text, import `artic_test::golden::Tolerance` and use `|stem| artic_test::golden!(stem).with_tolerance(Tolerance::text())` to allow 0.6% for differences along glyph edges.
+
+Run the test with updates off first. Each Test job also runs this command to show the adapter in the log.
+
+```sh
+cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture
+```
+
+Compare the expected PNG with `*.actual.png` beside it. Red pixels in `*.diff.png` mark differences. A size mismatch produces only the actual image. On CI, download the failed platform's `goldens-<OS>` artifact. If a change is intentional, show the maintainer both images, explain why and get approval before replacing the expected image.
+
+For a first recording or an approved change, select the package, test target and exact test name. This example writes `swatch.png`. Check every image the test covers first, since one run writes all of them.
+
+```sh
+ARTIC_REQUIRE_GPU=1 ARTIC_UPDATE_GOLDENS=1 cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture
+```
+
+Review the PNGs and rerun the first command with updates off. Commit only the expected images.
 
 ### Mutation testing
 

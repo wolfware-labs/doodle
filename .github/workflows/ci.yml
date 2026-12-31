@@ -37,7 +37,16 @@ jobs:
       - run: rustup toolchain install --no-self-update
       - uses: wolfware-labs/artic/.github/actions/setup-lavapipe@33470c9f8c1409b266392192add072e8b51bc363 # untagged, Mesa 26.2.6
       - run: cargo build --locked --workspace --all-targets
+      - run: cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture
       - run: cargo test --locked --workspace
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: goldens-${{ runner.os }}
+          path: |
+            crates/*/tests/goldens/*.actual.png
+            crates/*/tests/goldens/*.diff.png
+          if-no-files-found: ignore
 
   test-macos:
     name: Test (macos-latest)
@@ -52,7 +61,16 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install --no-self-update
       - run: cargo build --locked --workspace --all-targets
+      - run: cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture
       - run: cargo test --locked --workspace
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: goldens-${{ runner.os }}
+          path: |
+            crates/*/tests/goldens/*.actual.png
+            crates/*/tests/goldens/*.diff.png
+          if-no-files-found: ignore
 
   test-windows:
     name: Test (windows-latest)
@@ -72,7 +90,16 @@ jobs:
       - run: rustup toolchain install --no-self-update
       - uses: wolfware-labs/artic/.github/actions/setup-lavapipe@33470c9f8c1409b266392192add072e8b51bc363 # untagged, Mesa 26.2.6
       - run: cargo build --locked --workspace --all-targets
+      - run: cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture
       - run: cargo test --locked --workspace
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: goldens-${{ runner.os }}
+          path: |
+            crates/*/tests/goldens/*.actual.png
+            crates/*/tests/goldens/*.diff.png
+          if-no-files-found: ignore
 
   lint:
     name: Lint
