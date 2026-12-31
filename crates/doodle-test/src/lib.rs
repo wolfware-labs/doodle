@@ -200,8 +200,7 @@ impl Capture {
 }
 
 #[cfg(test)]
-#[path = "../tests/support/matrix.rs"]
-mod matrix;
+mod matrix_tests;
 
 #[cfg(test)]
 #[path = "../tests/support/swatch.rs"]
