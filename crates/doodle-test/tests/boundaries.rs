@@ -488,34 +488,73 @@ fn unlisted_member() {
     );
 }
 
+const DEPENDENCY_KINDS: [(Option<&str>, &str); 3] = [
+    (None, "normal"),
+    (Some("dev"), "dev"),
+    (Some("build"), "build"),
+];
+
 #[test]
 fn local_crate_outside_workspace() {
-    let mut graph = valid();
-    graph["packages"][7]["source"] = Value::Null;
-    assert_eq!(
-        check(&document(), &graph),
-        Err(
-            "doodle-engine -normal-> article\n  article is a local crate outside the workspace"
-                .into()
-        )
-    );
+    for (kind, name) in DEPENDENCY_KINDS {
+        let mut graph = valid();
+        graph["packages"][7]["source"] = Value::Null;
+        graph["resolve"]["nodes"][0]["deps"][0]["dep_kinds"] = json!([{"kind":kind}]);
+        assert_eq!(
+            check(&document(), &graph),
+            Err(format!(
+                "doodle-engine -{name}-> article\n  article is a local crate outside the workspace"
+            ))
+        );
+    }
 }
 
 #[test]
 fn indirect_local_crate_outside_workspace() {
+    for (kind, name) in DEPENDENCY_KINDS {
+        let mut graph = valid();
+        let nodes = &mut graph["resolve"]["nodes"];
+        let gallery = nodes[6]["deps"].as_array_mut().unwrap();
+        assert_eq!(gallery.pop().unwrap()["pkg"], "p10");
+        nodes[9]["deps"] = json!([{"pkg":"p10","dep_kinds":[{"kind":kind}]}]);
+        graph["packages"][10]["source"] = Value::Null;
+        assert_eq!(
+            check(&document(), &graph),
+            Err(format!(
+                "artic-launch -{name}-> artic-vello\n  artic-vello is a local crate outside the workspace"
+            ))
+        );
+    }
+}
+
+#[test]
+fn self_build() {
     let mut graph = valid();
-    let nodes = &mut graph["resolve"]["nodes"];
-    let gallery = nodes[6]["deps"].as_array_mut().unwrap();
-    assert_eq!(gallery.pop().unwrap()["pkg"], "p10");
-    nodes[9]["deps"] = json!([{"pkg":"p10","dep_kinds":[{"kind":null}]}]);
-    graph["packages"][10]["source"] = Value::Null;
+    graph["resolve"]["nodes"][4]["deps"][0]["dep_kinds"] = json!([{"kind":"build"}]);
     assert_eq!(
         check(&document(), &graph),
-        Err(
-            "artic-launch -normal-> artic-vello\n  artic-vello is a local crate outside the workspace"
-                .into()
-        )
+        Err(format!(
+            "doodle-ui -build-> doodle-ui\n  rule: {SELF}\n  table: {DOC}"
+        ))
     );
+}
+
+#[test]
+fn theme_and_controls_dev() {
+    for (from, to, path) in [
+        (2, "p3", "doodle-theme -dev-> doodle-controls"),
+        (3, "p2", "doodle-controls -dev-> doodle-theme"),
+    ] {
+        let mut graph = valid();
+        let deps = graph["resolve"]["nodes"][from]["deps"]
+            .as_array_mut()
+            .unwrap();
+        deps.push(json!({"pkg":to,"dep_kinds":[{"kind":"dev"}]}));
+        assert_eq!(
+            check(&document(), &graph),
+            Err(format!("{path}\n  rule: {THEME}\n  table: {DOC}"))
+        );
+    }
 }
 
 #[test]
