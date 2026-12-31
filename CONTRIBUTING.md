@@ -8,7 +8,7 @@ Install [rustup](https://rustup.rs), clone the repository and open the repositor
 
 ## Checks
 
-Run the commands from the repository root. Each pull request runs all six jobs, including when you change its base. All six also run on `main` after each merge. Deny also runs weekly.
+Run the commands from the repository root. Each pull request runs all seven jobs, including when you change its base. All seven also run on `main` after each merge. Deny also runs weekly.
 
 Deny uses [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) 0.20.2 to check the dependency rules in [deny.toml](deny.toml). Install it with `cargo install --locked cargo-deny@0.20.2`.
 
@@ -20,6 +20,7 @@ Deny uses [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) 0.20.2 to ch
 | Lint | `cargo fmt --all --check` then `cargo clippy --locked --workspace --all-targets -- -D warnings` |
 | Docs | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps` |
 | Deny | `cargo deny --locked check` |
+| Benches | `cargo bench --locked --workspace --bench '*' -- --test` |
 
 For the Test jobs, set `ARTIC_REQUIRE_GPU=1` so image tests fail if they cannot draw. Leave `ARTIC_UPDATE_GOLDENS` unset. Linux and Windows runners use lavapipe, a Vulkan driver that runs on the CPU. The macOS runner uses Metal.
 
