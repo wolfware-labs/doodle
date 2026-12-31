@@ -5,7 +5,7 @@ This is the planned layout. The crates are empty today, and the table says what 
 | Layer | Crate | Holds | Must not know |
 |---|---|---|---|
 | 0 | `doodle-engine` | Logic with no user interface: scales, series, rows, masks, dates, colors | Artic, pixels, files, the clock |
-| 1 | `doodle-core` | The shared vocabulary: property groups, density, theme-key declarations, control information | Any one control, any palette or look but the defaults |
+| 1 | `doodle-core` | The [shared vocabulary](spec/01-vocabulary.md): property groups, density, theme-key declarations, control information | Any one control, any palette or look but the defaults |
 | 2 | `doodle-theme` | The other palettes and looks, and the types that choose them | Any one control |
 | 2 | `doodle-controls` | The controls, one module per category | The palettes |
 | 3 | `doodle-ui` (library name `doodle`) | Re-exports and the XAML address. No logic | |

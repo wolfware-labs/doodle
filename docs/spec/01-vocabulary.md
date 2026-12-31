@@ -1,5 +1,7 @@
 # Doodle Specification 1: Vocabulary
 
+This is the planned vocabulary. No control exists yet, and each linked issue adds its part.
+
 A gauge displays a `Value`. A slider edits one. Both take `Minimum` and `Maximum` for the ends of the scale.
 
 Doodle builds its own controls on Artic primitives. In XAML, declare `xmlns:d="https://doodleui.dev/ui"` and use the `d:` prefix for Doodle types. A new control must meet the [control checklist](#control-checklist).
@@ -8,7 +10,7 @@ Doodle builds its own controls on Artic primitives. In XAML, declare `xmlns:d="h
 
 A type uses every member of each set in its **Shared** column under [Control types](#control-types). Add those names to the type's own [properties](#properties) and [events](#events) to find all its Doodle members.
 
-A one-way binding reads from the app. A two-way binding also writes changes back to the app. A read-only property reports a result that only the control can set. Events have no binding direction.
+A one-way binding reads from the app. A two-way binding also writes changes back to the app. A property marked two-way supports this, and the view still writes `Mode=TwoWay`. A read-only property reports a result that only the control can set. Events have no binding direction.
 
 | Set | Name | Kind | Binding | Meaning |
 |---|---|---|---|---|
@@ -24,26 +26,26 @@ A one-way binding reads from the app. A two-way binding also writes changes back
 | `Look` | `Look` | property | one-way | Inherited choices for form, including typeface, line weight and corners. |
 | `Scale` | `Maximum` | property | one-way | Upper limit or end of a scale. |
 | `Scale` | `Minimum` | property | one-way | Lower limit or start of a scale. |
-| `Selected` | `Selected` | property | two-way | The current pick, or the most recent of several. |
+| `Selected` | `Selected` | property | two-way | The current pick, the most recent of several, or the whole range in `Range`. |
 | `Selected` | `SelectedChanged` | event | - | The selection changed. |
-| `Value` | `Value` | property | one-way | The value shown or edited. Binding is two-way on inputs, one-way on displays. |
+| `Value` | `Value` | property | one-way | The value shown or edited. Two-way on controls in the `Inputs` category, one-way on the others. |
 | `Value` | `ValueChanged` | event | - | The value changed. |
 
-Every Doodle control has `Density`. It defaults to `Comfortable`. Pick `Compact` to fit more on screen or `Touch` for larger targets. Set `Density` on one control or `d:Theming.Density` on a parent. The two forms use the same key. Artic's own density setting is independent.
+Every Doodle control has `Density`. It defaults to `Comfortable`. Pick `Compact` to fit more on screen or `Touch` for larger targets. Set `Density` on one control or `d:Theming.Density` on a parent. The two forms use the same key. Setting `Density` does not change Artic's controls.
 
 Use `Items` for the main list. Name other lists for what they contain, such as `Attachments`, `Swatches`, `BlockedDays` or `Marks`. A control can take `Items` without taking an `ItemTemplate`.
 
 When several items can be picked, `SelectionMode` controls how many. `ListView`, `DataGrid` and `TreeView` default to `Single` and also support `Multiple`. In `Multiple`, `SelectedItems` holds every pick and `Selected` holds the most recent one. The grid's `SelectionUnit` chooses rows or cells.
 
-`DatePicker` and `Calendar` support `Single` and `Range`. Set `SelectionMode="Range"` on `DatePicker` to pick the two ends. `Calendar` also supports `Multiple`. Both use `Minimum` and `Maximum` for date limits. `TimePicker` uses `Value` for the time.
+`DatePicker` and `Calendar` support `Single` and `Range`. Set `SelectionMode="Range"` on `DatePicker` to pick the two ends. `Calendar` also supports `Multiple`, the only mode in which it uses `SelectedItems`. In `Range`, `Selected` holds the whole range and changes at the second pick. [#68](https://github.com/wolfware-labs/doodle/issues/68) decides the type of `Selected` and the default mode. Both use `Minimum` and `Maximum` for date limits. `TimePicker` uses `Value` for the time.
 
 ### Palette, density and look
 
 Each setting follows the nearest ancestor that supplies it, unless the element sets its own value. A palette sets the colors. Density sets padding and row height. The look chooses the typeface, line weight, corners and other details of form.
 
-In application styles, set `DoodleTheme.Name` to `Daylight` (the default), `Midnight`, `ControlRoom` or `Soft`. Only `DoodleTheme` exposes the `Look` property ([#45](https://github.com/wolfware-labs/doodle/issues/45)). Choose `Modern` (the default), `Instrument`, `Friendly`, `Technical` or `Classic`. In Rust the app can also define its own look.
+In application styles, set `DoodleTheme.Palette` to `Daylight` (the default), `Midnight`, `ControlRoom` or `Soft`. Only `DoodleTheme` exposes the `Look` property ([#45](https://github.com/wolfware-labs/doodle/issues/45)). Choose `Modern` (the default), `Instrument`, `Friendly`, `Technical` or `Classic`. In Rust the app can also define its own look.
 
-A control reads palette and look choices through `ThemeConsumer` ([#103](https://github.com/wolfware-labs/doodle/issues/103)). It never checks a preset name. This group exposes no public properties. `Modern` inherits the app font. Other looks use a fallback family if their preferred font is missing. A Doodle container leaves the fonts of Artic children alone. The optional fonts in [#104](https://github.com/wolfware-labs/doodle/issues/104) require no new property.
+A control reads palette and look choices through one shared reader ([#103](https://github.com/wolfware-labs/doodle/issues/103)). It never checks a preset name. The reader adds no public properties. `Modern` inherits the app font. Other looks use a fallback family if their preferred font is missing. A Doodle container leaves the fonts of Artic children alone. The optional fonts in [#104](https://github.com/wolfware-labs/doodle/issues/104) require no new property.
 
 In every look, keep the gauge bands and lamp shapes, join measured samples with straight lines and preserve the case of units. For example, changing `mW` to `MW` changes the reading. Pair each state color with a shape, pattern, width or words.
 
@@ -54,7 +56,7 @@ The **Issue** column identifies the first issue for each type. A row can precede
 - Only a control needs a `ControlInfo` entry with its category, summary, sample and keys.
 - A part belongs to a control. For example, each `GaugeBand` describes one range on a gauge.
 - A configuration object supplies settings. The `Width` of a `GridColumn` is an Artic grid length.
-- A value carries data. A `Toast` is a message shown by `ToastHost`.
+- A value carries data. A `Toast` is a message shown by `ToastHost`. Its text and action are set in Rust and have no rows in the property table.
 
 | Category | Type | Kind | Shared | Issue |
 |---|---|---|---|---|
@@ -178,7 +180,7 @@ List a property here when its owner uses it outside a shared set. For example, `
 | `DialogButton` | `Result` | one-way |
 | `DonutChart` | `CenterText` | one-way |
 | `DonutChart` | `Labels` | one-way |
-| `DoodleTheme` | `Name` | one-way |
+| `DoodleTheme` | `Palette` | one-way |
 | `FileUpload` | `AcceptedTypes` | one-way |
 | `FileUpload` | `Label` | one-way |
 | `FileUpload` | `MaximumCount` | one-way |
@@ -268,7 +270,7 @@ List a property here when its owner uses it outside a shared set. For example, `
 | `TimePicker` | `Step` | one-way |
 | `Toast` | `Duration` | one-way |
 | `Toast` | `Kind` | one-way |
-| `ToastHost` | `Limit` | one-way |
+| `ToastHost` | `MaximumVisible` | one-way |
 | `ToastHost` | `Placement` | one-way |
 | `TreeView` | `ChildrenField` | one-way |
 | `TreeView` | `SelectedItems` | two-way |
@@ -279,19 +281,23 @@ The attached property `Theming.Density` uses the `Density` set. A `SkeletonShape
 
 A gauge takes ordered `GaugeBand` values as children. On `RadialGauge`, measure angles in degrees clockwise from the top. The defaults of −135 for `StartAngle` and 135 for `EndAngle` give a 270° sweep. For a half circle, use `StartAngle="-90" EndAngle="90"`.
 
-Attach a menu or popover to its target with `ContextMenu.Attached` or `Popover.Attached`. Among the menu types, only `MenuItem` takes `Items` for a submenu. In Rust the proposed types for `Placement` are `PopoverPlacement` for a side and `ToastPlacement` for a corner.
+Attach a menu or popover to its target with `ContextMenu.Attached` or `Popover.Attached`. `MenuBar` and `ContextMenu` take `MenuItem` and `MenuSeparator` children. For a submenu, a `MenuItem` takes the same children or a list in `Items`. No other menu type has `Items`. In Rust the proposed types for `Placement` are `PopoverPlacement` for a side and `ToastPlacement` for a corner.
 
 A `Popover` or `Dialog` takes any element as content. Put the buttons in `Dialog.Buttons`. Each `DialogButton.Result` sets the answer for that button. Read `Dialog.Result` to learn how the dialog closed.
 
 Use `IsOpen` when the app can drive a panel. `MenuBar`, `MenuItem`, `Tabs` and `Breadcrumb` handle their own menus or overflow without this property. Escape closes the top panel and returns focus to its owner. After a press outside a drop-down, focus goes to the target of the press, or back to the owner if the target cannot take focus.
 
-Use `Command` for a single command that acts on a pick. Name other commands `<Action>Command`, as in `RetryCommand` and `UploadCommand`. End permission names in `able`, as in `Filterable` and `Closable`.
+Use `Command` for a single command that acts on a pick. Name other commands `<Action>Command`, as in `RetryCommand` and `UploadCommand`. End permission names in `able`, as in `Filterable` and `Closable`. Name a limit outside the `Scale` set `Maximum` or `Minimum` plus what it limits, as in `MaximumCount`, `MinimumSize` and `MaximumVisible`.
+
+`GridColumn.Field` and a property whose name ends in `Field`, such as `TextField`, name a field of an item in `Items`. The `Field` set and the `Field` key prefix are about form fields instead.
 
 ## Events
 
 A change event has the name `<Property>Changed`. Its property must exist on the same type. Raise the event once after the change settles, with the previous value and the final one. Setting a value during construction raises nothing.
 
-Each control with `Value` declares `ValueChanged`, and each with `Selected` declares `SelectedChanged`. The shared sets list these events. A configuration object such as `ThemeKey` can have a `Value` without a change event. Both gauges and `ProgressBar` declare `ValueChanged` from the start. [#47](https://github.com/wolfware-labs/doodle/issues/47) connects event delivery in a running app.
+`SelectedChanged` differs in what it reports. Raise it once for any change of the selection, including a change to `SelectedItems` alone, with what was added and removed ([#50](https://github.com/wolfware-labs/doodle/issues/50)). Where only one value can be picked, the old one is removed and the new one added.
+
+Each control with `Value` declares `ValueChanged`, and each with `Selected` declares `SelectedChanged`. The shared sets list these events. No other property needs a change event. One gets it when the issue of its control registers the event, as `Popover` does with `IsOpenChanged`. A configuration object such as `ThemeKey` can have a `Value` without a change event. Both gauges and `ProgressBar` declare `ValueChanged` from the start. [#47](https://github.com/wolfware-labs/doodle/issues/47) connects event delivery in a running app.
 
 Name an action with a noun followed by `Picked`, `Edited` or `Removed`. Use `Requested` when the app decides how to respond. For example, `LinkPicked` reports a pick and leaves opening the link to the app.
 
@@ -338,7 +344,7 @@ Check each reference against the control that uses the key. Choose the longest e
 
 Color and look keys share one namespace and the same prefix rule. A color key falls back to a semantic color. For example, `GaugeFill` falls back to `Accent`. A look key derives its value from the shared choices. On a dial, `GaugeForm` selects `Arc` or `Needle`. Both keys belong to the theme. Neither is a gauge property.
 
-To override a key ([#46](https://github.com/wolfware-labs/doodle/issues/46)), put its name in `ThemeKey.Name` and supply a color or one of that look key's allowed values in `ThemeKey.Value`. Neither `ThemeKey` nor `DoodleTheme` has an element identity. Each uses `Name` for its own setting.
+To override a key ([#46](https://github.com/wolfware-labs/doodle/issues/46)), put its name in `ThemeKey.Name` and supply a color or one of that look key's allowed values in `ThemeKey.Value`. A `ThemeKey` has no element identity, so its `Name` means only the key.
 
 | Prefix | Member |
 |---|---|
@@ -371,7 +377,7 @@ A control that opens a panel uses its prefix plus `Popup`. The keys are `ComboBo
 
 Update this document and the code in the same pull request. Once the catalog exists, update it in that pull request too. Catalog descriptions come from doc comments ([#102](https://github.com/wolfware-labs/doodle/issues/102)).
 
-Keep the table headings and columns stable. The comparison in [#37](https://github.com/wolfware-labs/doodle/issues/37) checks the shared vocabulary (including `Look`), other names and prefix families in both directions from the start. For each registered type, it also checks the type and its properties and events in both directions, including shared names. A control's first pull request may revise its rows.
+Keep the table headings and columns stable. The comparison in [#37](https://github.com/wolfware-labs/doodle/issues/37) checks the shared vocabulary (including `Look`), other names and prefix families in both directions from the start. For each registered type, it also checks the type and its properties and events in both directions, including shared names. It compares `Binding` for the shared names only, because Artic's type information has no binding direction. [#47](https://github.com/wolfware-labs/doodle/issues/47) tests how bindings behave on controls. Review checks the column in the other rows, read-only ones included. A control's first pull request may revise its rows.
 
 Check set membership first. Reuse a property group when its types match. Artic's property derive rejects generic structs, so declare a property directly under the same name when its type differs. Each control declares its own events.
 
@@ -379,7 +385,7 @@ The group check covers `Scale`, `Value`, `Density`, `Items` and `Selected`. Only
 
 Start with the members each type's first issue registers. Add rows for later features, including new parts and shared sets, when the code registers them.
 
-- [#73](https://github.com/wolfware-labs/doodle/issues/73) adds `AllowDrop` to `FileUpload`.
+- [#73](https://github.com/wolfware-labs/doodle/issues/73) adds `Droppable` to `FileUpload`.
 - [#77](https://github.com/wolfware-labs/doodle/issues/77) adds `GroupField` and the `CellEdited` event to `DataGrid`. It adds `Sortable`, `Filterable` and `Editable` to `GridColumn`, along with template content.
 - [#78](https://github.com/wolfware-labs/doodle/issues/78) adds `Items` and `YField` to the charts. The paired chart types also gain `XField`. A `Sparkline` uses the item index.
 - [#79](https://github.com/wolfware-labs/doodle/issues/79) adds `Legend` and `ShowTooltip` to the paired charts. The tooltip uses `ChartTooltip`. Only `LineChart`, `AreaChart`, `BarChart` and `ColumnChart` gain `Zoom`.
