@@ -11,5 +11,19 @@ repository.workspace = true
 [lib]
 name = "doodle"
 
+[features]
+xaml-compiler = ["dep:artic", "artic/xaml-compiler"]
+
+[dependencies]
+artic = { workspace = true, optional = true }
+doodle-controls.workspace = true
+doodle-core.workspace = true
+doodle-theme.workspace = true
+
+[dev-dependencies]
+artic-registry.workspace = true
+doodle-ui = { path = ".", features = ["xaml-compiler"] }
+serde_json.workspace = true
+
 [lints]
 workspace = true

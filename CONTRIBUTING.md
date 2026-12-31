@@ -14,11 +14,11 @@ Deny uses [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) 0.20.2 to ch
 
 | Job | Local command |
 | --- | --- |
-| Test (ubuntu-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- --nocapture` then `cargo test --locked --workspace --no-fail-fast` |
+| Test (ubuntu-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- --nocapture` then `cargo test --locked --workspace --no-fail-fast` then `cargo test --locked -p doodle-ui --test xaml -- --ignored --exact external_app` |
 | Test (macos-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- --nocapture` then `cargo test --locked --workspace --no-fail-fast` |
 | Test (windows-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- --nocapture` then `cargo test --locked --workspace --no-fail-fast` |
 | Lint | `cargo fmt --all --check` then `cargo clippy --locked --workspace --all-targets -- -D warnings` |
-| Docs | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps` |
+| Docs | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --features doodle-ui/xaml-compiler` |
 | Deny | `cargo deny --locked check` |
 | Benches | `cargo bench --locked --workspace --bench '*' -- --test` |
 
@@ -26,7 +26,7 @@ For the Test jobs, set `ARTIC_REQUIRE_GPU=1` so image tests fail if they cannot 
 
 On Windows with a working GPU, leave `WGPU_BACKEND` and `WGPU_ADAPTER_NAME` unset. To use lavapipe there instead, install it first, as [Artic's setup action](https://github.com/wolfware-labs/artic/blob/33470c9f8c1409b266392192add072e8b51bc363/.github/actions/setup-lavapipe/action.yml) does. Then select it in PowerShell with `$env:WGPU_BACKEND = "vulkan"` and `$env:WGPU_ADAPTER_NAME = "llvmpipe"`.
 
-In PowerShell, set `$env:ARTIC_REQUIRE_GPU = "1"` before testing. For Docs, set `$env:RUSTDOCFLAGS = "-D warnings"` and run `cargo doc --locked --workspace --no-deps`.
+In PowerShell, set `$env:ARTIC_REQUIRE_GPU = "1"` before testing. For Docs, set `$env:RUSTDOCFLAGS = "-D warnings"` and run `cargo doc --locked --workspace --no-deps --features doodle-ui/xaml-compiler`.
 
 ### Golden images and accessibility
 

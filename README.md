@@ -15,6 +15,44 @@ cargo test --locked --workspace
 
 See [the crate layout](docs/architecture.md) and [the contributor guide](CONTRIBUTING.md).
 
+## Compile XAML views
+
+In a view, declare `xmlns:d="https://doodleui.dev/ui"`. The address names the crates that define Doodle types. Nothing downloads from it. A prefix such as `d:` can reach types defined in different crates. `using:doodle` looks for the exact defining path and misses re-exports.
+
+List `artic` and `doodle-ui` as both dependencies and build dependencies. The app needs the types at run time. The build script needs their registrations to compile the views. Enable `xaml-compiler` only for the build script.
+
+The [fixture app](fixtures/xaml/Cargo.toml) uses the workspace's Artic revision and a local path to Doodle. Copy the `artic` entry from [Doodle's workspace dependencies](Cargo.toml) into your own `[workspace.dependencies]`. Adjust the path to `doodle-ui` relative to your app.
+
+```toml
+[dependencies]
+artic.workspace = true
+doodle-ui = { path = "../../crates/doodle-ui", version = "0.0.0" }
+
+[build-dependencies]
+artic = { workspace = true, features = ["xaml-compiler"] }
+doodle-ui = { path = "../../crates/doodle-ui", version = "0.0.0", features = ["xaml-compiler"] }
+```
+
+In `build.rs`, add the namespace and tell Artic how to reach each defining crate through `doodle`. The generated Rust code can then use paths such as `::doodle::controls` without a direct dependency on `doodle-controls`. If you rename the library, set your own paths after `add_paths`.
+
+```rust
+use artic::view::{Extension, compile_dir, crate_paths};
+use artic::xaml::{Xaml, namespaces};
+
+fn main() {
+    let mut namespaces = namespaces();
+    let mut paths = crate_paths();
+    doodle::xaml::add_namespaces(&mut namespaces);
+    doodle::xaml::add_paths(&mut paths);
+
+    const XAML: Extension = Extension::new(Xaml::EXTENSION);
+    let xaml = Xaml::new(namespaces).with_app_crate(env!("CARGO_PKG_NAME"));
+    compile_dir("src/views", XAML, &xaml, &paths).unwrap_or_else(|error| error.exit());
+}
+```
+
+The [sample view](fixtures/xaml/src/views/probes.xaml) uses two test controls. Run `cargo test --locked -p doodle-ui --test xaml -- --ignored --exact external_app` from the repository root after the workspace tests. The test stages the app and both controls in a temporary workspace and checks that the view builds both children.
+
 ## Support
 
 Email [support@wolfware.dev](mailto:support@wolfware.dev) for help. Follow the [security policy](SECURITY.md) to report a vulnerability privately.

@@ -1,0 +1,3 @@
+<StackPanel xmlns="https://artic.rs/ui" xmlns:d="https://doodleui.dev/ui">
+  <d:MissingLamp/>
+</StackPanel>

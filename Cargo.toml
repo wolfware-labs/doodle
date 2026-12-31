@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+exclude = ["fixtures/xaml"]
 members = [
     "crates/doodle-controls",
     "crates/doodle-core",
@@ -20,14 +21,19 @@ repository = "https://github.com/wolfware-labs/doodle"
 [workspace.dependencies]
 serde_json = "1.0.157"
 accesskit = "0.25.2"
+artic = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
 artic-core = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
 artic-element = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
 artic-layout = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
 artic-platform = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
+artic-registry = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
 artic-render = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
 artic-test = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
 artic-vello = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+doodle-controls = { path = "crates/doodle-controls", version = "0.0.0" }
+doodle-core = { path = "crates/doodle-core", version = "0.0.0" }
+doodle-theme = { path = "crates/doodle-theme", version = "0.0.0" }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]

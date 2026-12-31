@@ -40,6 +40,7 @@ jobs:
       - run: cargo test --locked -p doodle-test --test harness -- --nocapture
       - if: ${{ !cancelled() }}
         run: cargo test --locked --workspace --no-fail-fast
+      - run: cargo test --locked -p doodle-ui --test xaml -- --ignored --exact external_app
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -130,7 +131,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install --no-self-update
-      - run: cargo doc --locked --workspace --no-deps
+      - run: cargo doc --locked --workspace --no-deps --features doodle-ui/xaml-compiler
 
   deny:
     name: Deny

@@ -1,0 +1,41 @@
+use artic::view::crate_paths;
+use artic::xaml::namespaces;
+use doodle::xaml::{add_namespaces, add_paths};
+
+#[test]
+fn namespaces_keep_existing_crates_and_add_doodle_once() {
+    const URI: &str = "https://doodleui.dev/ui";
+    let mut map = namespaces();
+    map.alias(URI, &["plant_controls"]);
+    let mut expected = map.clone();
+    expected.alias(URI, &["doodle_core", "doodle_controls", "doodle_theme"]);
+
+    add_namespaces(&mut map);
+    assert_eq!(map, expected);
+    add_namespaces(&mut map);
+    assert_eq!(map, expected);
+}
+
+#[test]
+fn paths_keep_existing_mappings_and_add_doodle_once() {
+    let mut paths = crate_paths();
+    paths.path("plant_controls", "::plant::controls");
+    let mut expected = paths.clone();
+    expected.path("doodle_core", "::doodle::core");
+    expected.path("doodle_controls", "::doodle::controls");
+    expected.path("doodle_theme", "::doodle::theme");
+
+    add_paths(&mut paths);
+    assert_eq!(paths, expected);
+    add_paths(&mut paths);
+    assert_eq!(paths, expected);
+}
+
+#[path = "support/external.rs"]
+mod external;
+
+#[test]
+#[ignore = "builds a separate app with valid and invalid views"]
+fn external_app() {
+    external::run();
+}

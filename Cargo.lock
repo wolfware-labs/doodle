@@ -69,6 +69,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
+name = "artic"
+version = "0.0.0"
+source = "git+https://github.com/wolfware-labs/artic.git?rev=65a8d305d939a0a989f3202c25be31656faa60f3#65a8d305d939a0a989f3202c25be31656faa60f3"
+dependencies = [
+ "artic-controls",
+ "artic-core",
+ "artic-diagnostics",
+ "artic-element",
+ "artic-layout",
+ "artic-macros",
+ "artic-platform",
+ "artic-registry",
+ "artic-render",
+ "artic-text",
+ "artic-view-compiler",
+ "artic-xaml",
+ "artic-xaml-lang",
+]
+
+[[package]]
+name = "artic-controls"
+version = "0.0.0"
+source = "git+https://github.com/wolfware-labs/artic.git?rev=65a8d305d939a0a989f3202c25be31656faa60f3#65a8d305d939a0a989f3202c25be31656faa60f3"
+dependencies = [
+ "accesskit",
+ "artic-core",
+ "artic-element",
+ "artic-layout",
+ "artic-macros",
+ "artic-registry",
+ "artic-render",
+]
+
+[[package]]
 name = "artic-core"
 version = "0.0.0"
 source = "git+https://github.com/wolfware-labs/artic.git?rev=65a8d305d939a0a989f3202c25be31656faa60f3#65a8d305d939a0a989f3202c25be31656faa60f3"
@@ -76,6 +110,11 @@ dependencies = [
  "thiserror",
  "unicode-segmentation",
 ]
+
+[[package]]
+name = "artic-diagnostics"
+version = "0.0.0"
+source = "git+https://github.com/wolfware-labs/artic.git?rev=65a8d305d939a0a989f3202c25be31656faa60f3#65a8d305d939a0a989f3202c25be31656faa60f3"
 
 [[package]]
 name = "artic-element"
@@ -203,6 +242,54 @@ dependencies = [
  "skrifa 0.49.0",
  "thiserror",
  "vello",
+]
+
+[[package]]
+name = "artic-view"
+version = "0.0.0"
+source = "git+https://github.com/wolfware-labs/artic.git?rev=65a8d305d939a0a989f3202c25be31656faa60f3#65a8d305d939a0a989f3202c25be31656faa60f3"
+dependencies = [
+ "artic-diagnostics",
+ "artic-ident",
+ "artic-registry",
+]
+
+[[package]]
+name = "artic-view-compiler"
+version = "0.0.0"
+source = "git+https://github.com/wolfware-labs/artic.git?rev=65a8d305d939a0a989f3202c25be31656faa60f3#65a8d305d939a0a989f3202c25be31656faa60f3"
+dependencies = [
+ "artic-core",
+ "artic-diagnostics",
+ "artic-ident",
+ "artic-registry",
+ "artic-view",
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+ "thiserror",
+]
+
+[[package]]
+name = "artic-xaml"
+version = "0.0.0"
+source = "git+https://github.com/wolfware-labs/artic.git?rev=65a8d305d939a0a989f3202c25be31656faa60f3#65a8d305d939a0a989f3202c25be31656faa60f3"
+dependencies = [
+ "artic-diagnostics",
+ "artic-ident",
+ "xmlparser",
+]
+
+[[package]]
+name = "artic-xaml-lang"
+version = "0.0.0"
+source = "git+https://github.com/wolfware-labs/artic.git?rev=65a8d305d939a0a989f3202c25be31656faa60f3#65a8d305d939a0a989f3202c25be31656faa60f3"
+dependencies = [
+ "artic-diagnostics",
+ "artic-registry",
+ "artic-view",
+ "artic-xaml",
 ]
 
 [[package]]
@@ -576,6 +663,15 @@ version = "0.0.0"
 [[package]]
 name = "doodle-ui"
 version = "0.0.0"
+dependencies = [
+ "artic",
+ "artic-registry",
+ "doodle-controls",
+ "doodle-core",
+ "doodle-theme",
+ "doodle-ui",
+ "serde_json",
+]
 
 [[package]]
 name = "either"
@@ -1515,6 +1611,16 @@ name = "presser"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
+
+[[package]]
+name = "prettyplease"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bfe0f4c752e450fc2faf62654f1c134747922825d5b04ca717b8874f41a40c0"
+dependencies = [
+ "proc-macro2",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "proc-macro-crate"
@@ -2619,6 +2725,12 @@ name = "xml-rs"
 version = "0.8.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+
+[[package]]
+name = "xmlparser"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66fee0b777b0f5ac1c69bb06d361268faafa61cd4682ae064a171c16c433e9e4"
 
 [[package]]
 name = "yeslogic-fontconfig-sys"
