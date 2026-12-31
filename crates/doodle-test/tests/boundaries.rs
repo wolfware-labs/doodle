@@ -1,3 +1,10 @@
+//! Compares Cargo's resolved dependency graph with the layer table and rules in
+//! `docs/architecture.md`. Each rule sentence must match in the document and `RULES`.
+//! The engine check follows every dependency kind, including the dev-dependencies
+//! of the crates it reaches.
+//! A `[patch]` pointing Artic at a local clone fails this test because the
+//! clone is a local crate outside the workspace.
+
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::process::Command;
@@ -18,6 +25,13 @@ const ADAPTERS: &str =
     "Only the gallery and dev-dependencies may use `artic-launch`, `artic-winit` or `artic-vello`.";
 
 const RULES: [&str; 8] = [DOWN, SELF, DEV, TEST, TEST_DEPS, ENGINE, THEME, ADAPTERS];
+const RULE_CRATES: [&str; 5] = [
+    "doodle-engine",
+    "doodle-theme",
+    "doodle-controls",
+    "doodle-ui",
+    "doodle-test",
+];
 
 #[derive(Clone, Copy)]
 enum Layer {
@@ -71,15 +85,20 @@ fn layers(doc: &str) -> Result<BTreeMap<&str, Layer>, String> {
             "{DOC}: expected layers followed by dependency rules"
         ));
     }
+    Ok(layers)
+}
+
+fn check_rules(doc: &str) -> Result<(), String> {
+    let lines = doc
+        .lines()
+        .skip_while(|line| line.trim() != HEADING)
+        .skip(1)
+        .take_while(|line| !line.starts_with("# ") && !line.starts_with("## "));
     let mut rules = Vec::new();
-    let mut in_list = false;
-    for line in lines.take_while(|line| !line.starts_with('#')) {
+    for line in lines {
         if let Some(rule) = line.strip_prefix("- ") {
             rules.push(rule);
-            in_list = true;
-        } else if line.is_empty() {
-            in_list = false;
-        } else if in_list || line.starts_with("* ") || line.starts_with("+ ") {
+        } else if !line.trim().is_empty() {
             return Err(format!("{DOC}: expected one rule per bullet, found {line}"));
         }
     }
@@ -88,10 +107,10 @@ fn layers(doc: &str) -> Result<BTreeMap<&str, Layer>, String> {
     expected.sort_unstable();
     if rules != expected {
         return Err(format!(
-            "{DOC}: dependency rules differ from the boundary test\nexpected {expected:?}\nfound {rules:?}"
+            "{DOC}: dependency rules differ. Change each rule here and in crates/doodle-test/tests/boundaries.rs.\nexpected {expected:?}\nfound {rules:?}"
         ));
     }
-    Ok(layers)
+    Ok(())
 }
 
 struct Edge<'a> {
@@ -102,6 +121,7 @@ struct Edge<'a> {
 struct Graph<'a> {
     names: BTreeMap<&'a str, &'a str>,
     members: BTreeSet<&'a str>,
+    local: BTreeSet<&'a str>,
     edges: BTreeMap<&'a str, Vec<Edge<'a>>>,
 }
 
@@ -122,8 +142,12 @@ fn array<'a>(object: &'a Value, key: &str) -> Result<&'a [Value], String> {
 impl<'a> Graph<'a> {
     fn read(metadata: &'a Value) -> Result<Self, String> {
         let mut names = BTreeMap::new();
+        let mut local = BTreeSet::new();
         for package in array(metadata, "packages")? {
             let id = field(package, "id")?;
+            if !package["source"].is_string() {
+                local.insert(id);
+            }
             if names.insert(id, field(package, "name")?).is_some() {
                 return Err(format!("duplicate package {id}"));
             }
@@ -171,6 +195,7 @@ impl<'a> Graph<'a> {
         Ok(Self {
             names,
             members,
+            local,
             edges,
         })
     }
@@ -228,6 +253,14 @@ fn direct_rule(
 
 fn check(doc: &str, metadata: &Value) -> Result<(), String> {
     let layers = layers(doc)?;
+    check_rules(doc)?;
+    for name in RULE_CRATES {
+        if !layers.contains_key(name) {
+            return Err(format!(
+                "{DOC}: the layer table has no row for {name}, which the rules name"
+            ));
+        }
+    }
     let graph = Graph::read(metadata)?;
     for &id in &graph.members {
         let name = graph.names[id];
@@ -247,6 +280,11 @@ fn check(doc: &str, metadata: &Value) -> Result<(), String> {
         }
         for &Edge { to, kind } in &graph.edges[id] {
             let name = graph.names[to];
+            if graph.local.contains(to) && !graph.members.contains(to) {
+                return Err(format!(
+                    "{from} -{kind}-> {name}\n  {name} is a local crate outside the workspace"
+                ));
+            }
             let rule = if id == to {
                 (kind != "dev").then_some(SELF)
             } else {
@@ -306,6 +344,8 @@ Text outside the table.
 {HEADING}
 
 - {rules}
+
+## Changing crates and dependencies
 
 Text outside the rules."
     )
@@ -441,6 +481,19 @@ fn unlisted_member() {
 }
 
 #[test]
+fn local_crate_outside_workspace() {
+    let mut graph = valid();
+    graph["packages"][7]["source"] = Value::Null;
+    assert_eq!(
+        check(&document(), &graph),
+        Err(
+            "doodle-engine -normal-> article\n  article is a local crate outside the workspace"
+                .into()
+        )
+    );
+}
+
+#[test]
 fn every_dependency_kind_counts() {
     let mut graph = valid();
     graph["resolve"]["nodes"][3]["deps"][2]["dep_kinds"] = json!([{"kind":"dev"},{"kind":null}]);
@@ -449,6 +502,92 @@ fn every_dependency_kind_counts() {
         Err(format!(
             "doodle-controls -normal-> artic-winit\n  rule: {ADAPTERS}\n  table: {DOC}"
         ))
+    );
+}
+
+#[test]
+fn same_layer() {
+    let doc = document().replace("| 1 | `doodle-core`", "| 0 | `doodle-core`");
+    assert_eq!(
+        check(&doc, &valid()),
+        Err(format!(
+            "doodle-core -normal-> doodle-engine\n  rule: {DOWN}\n  table: {DOC}"
+        ))
+    );
+}
+
+#[test]
+fn controls_launch() {
+    let mut graph = valid();
+    let dep = &mut graph["resolve"]["nodes"][3]["deps"][2];
+    dep["pkg"] = json!("p9");
+    dep["dep_kinds"] = json!([{"kind":null}]);
+    assert_eq!(
+        check(&document(), &graph),
+        Err(format!(
+            "doodle-controls -normal-> artic-launch\n  rule: {ADAPTERS}\n  table: {DOC}"
+        ))
+    );
+}
+
+#[test]
+fn test_ui_dev() {
+    let mut graph = valid();
+    graph["resolve"]["nodes"][5]["deps"] = json!([{"pkg":"p4","dep_kinds":[{"kind":"dev"}]}]);
+    assert_eq!(
+        check(&document(), &graph),
+        Err(format!(
+            "doodle-test -dev-> doodle-ui\n  rule: {TEST_DEPS}\n  table: {DOC}"
+        ))
+    );
+}
+
+#[test]
+fn rules_section_holds_only_rules() {
+    let doc = document();
+    let indented = format!("  - {SELF}");
+    let mut failures = Vec::new();
+    for (changed, line) in [
+        (
+            doc.replace(DOWN, &format!("{DOWN}\n\n1. Extra rule.")),
+            "1. Extra rule.",
+        ),
+        (
+            doc.replace(DOWN, &format!("{DOWN}\n\n-\tExtra rule.")),
+            "-\tExtra rule.",
+        ),
+        (
+            doc.replace(
+                ADAPTERS,
+                &format!("{ADAPTERS}\n\n### More rules\n\n- Extra rule."),
+            ),
+            "### More rules",
+        ),
+        (
+            doc.replace(DOWN, &format!("{DOWN}\n\nExtra rule.")),
+            "Extra rule.",
+        ),
+        (
+            doc.replace(&format!("- {SELF}"), &indented),
+            indented.as_str(),
+        ),
+    ] {
+        let result = check(&changed, &valid());
+        if result != Err(format!("{DOC}: expected one rule per bullet, found {line}")) {
+            failures.push((line, result));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn changed_rule_names_both_files() {
+    let changed = document().replace(DOWN, "Different rule.");
+    let error = check(&changed, &valid()).unwrap_err();
+    assert!(error.contains("docs/architecture.md"), "{error}");
+    assert!(
+        error.contains("crates/doodle-test/tests/boundaries.rs"),
+        "{error}"
     );
 }
 
@@ -466,6 +605,31 @@ fn rules_match_both_ways() {
     ] {
         assert!(check(&changed, &valid()).is_err(), "{changed}");
     }
+}
+
+#[test]
+fn rules_need_their_crates() {
+    let mut failures = Vec::new();
+    for (index, name) in [
+        (0, "doodle-engine"),
+        (2, "doodle-theme"),
+        (3, "doodle-controls"),
+        (4, "doodle-ui"),
+        (5, "doodle-test"),
+    ] {
+        let doc = document().replace(&format!("| `{name}`"), "| `doodle-renamed`");
+        let mut graph = valid();
+        graph["packages"][index]["name"] = json!("doodle-renamed");
+        let result = check(&doc, &graph);
+        if result
+            != Err(format!(
+                "{DOC}: the layer table has no row for {name}, which the rules name"
+            ))
+        {
+            failures.push((name, result));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
 }
 
 #[test]
