@@ -88,6 +88,22 @@ fn decimal_grids_survive_inexact_divisors_and_numerators() {
 }
 
 #[test]
+fn very_large_ticks_have_round_labels() {
+    for (last, zeros) in [(3, 23), (5, 45)] {
+        let suffix = "0".repeat(zeros);
+        let mut labels = vec![String::from("0")];
+        labels.extend((1..=last).map(|digit| format!("{digit}{suffix}")));
+        let expected: Vec<_> = labels.iter().map(|s| s.parse::<f64>().unwrap()).collect();
+        let ticks = both_ways(0.0, expected[last], expected.len());
+        assert_eq!(ticks.values(), expected.as_slice());
+        assert_eq!(ticks.decimals(), 0);
+        for (i, label) in labels.into_iter().enumerate() {
+            assert_eq!(ticks.label(i), Some(label));
+        }
+    }
+}
+
+#[test]
 fn small_steps_keep_decimal_endpoints_even_below_the_normal_range() {
     for places in [322, 323] {
         check_grid(10_000, 3, 1, places);

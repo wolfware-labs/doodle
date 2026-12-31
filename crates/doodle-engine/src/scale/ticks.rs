@@ -15,6 +15,8 @@ impl Step {
     fn at(self, index: i64) -> f64 {
         let numerator = index * self.multiple;
         if numerator.abs() <= MAX_EXACT_INDEX {
+            // Powers of ten through 10^22 are exact in f64, so division rounds only once.
+            // The largest power of ten that fits in i128 is 10^38.
             match self.exponent {
                 -22..=0 => return numerator as f64 / 10_u128.pow((-self.exponent) as u32) as f64,
                 1..=38 => {
@@ -33,6 +35,8 @@ impl Step {
     }
 
     fn grid(self, low: f64, high: f64, output: &mut [f64; MAX_TICKS]) -> usize {
+        // A subnormal step has too few digits for division. Scale both bounds and
+        // the step by 1e308 to estimate the indices.
         let (factor, step) = if self.exponent <= -308 {
             let scaled = Self {
                 exponent: self.exponent + 308,
@@ -127,7 +131,8 @@ impl Ticks {
         self.decimals
     }
 
-    /// Formats a tick with a decimal point and no digit grouping.
+    /// Formats a tick without digit grouping. With no decimal places, the
+    /// label is the shortest whole number that reads back to the tick.
     /// Returns `None` for an index outside the list.
     ///
     /// ```
@@ -141,6 +146,9 @@ impl Ticks {
     /// ```
     pub fn label(&self, index: usize) -> Option<String> {
         let value = self.values.get(index)?;
+        if self.decimals == 0 {
+            return Some(value.to_string());
+        }
         Some(format!("{:.*}", self.decimals, value))
     }
 }
@@ -187,9 +195,10 @@ impl Scale {
                     best.values.clear();
                     best.values.extend_from_slice(&candidate[..count]);
                     best.decimals = (-exponent).max(0) as usize;
-                    if count == wanted {
-                        break 'steps;
-                    }
+                }
+                // Finer steps only add ticks, so none can come closer.
+                if count >= wanted {
+                    break 'steps;
                 }
             }
         }

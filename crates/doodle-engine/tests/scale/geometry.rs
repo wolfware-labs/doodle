@@ -119,6 +119,53 @@ fn a_full_ring_winds_in_opposite_directions_around_its_hole() {
 }
 
 #[test]
+fn a_backward_band_returns_to_its_start_angle_on_the_inner_edge() {
+    let path = band(ORIGIN, 5.0, 10.0, 135.0, -90.0).unwrap();
+    assert!(path.closed);
+    near(path.start, point(-7.071_067_811_9, 7.071_067_811_9));
+    let [outer, Line(join), inner] = path.segments.as_slice() else {
+        panic!("{path:?}");
+    };
+    near(cubic(*outer)[2], point(7.071_067_811_9, 7.071_067_811_9));
+    near(*join, point(3.535_533_905_9, 3.535_533_905_9));
+    near(cubic(*inner)[2], point(-3.535_533_905_9, 3.535_533_905_9));
+}
+
+#[test]
+fn a_backward_ring_stops_both_edges_at_one_turn() {
+    let h = std::f64::consts::FRAC_1_SQRT_2;
+    let ring = band(ORIGIN, 1.0, 2.0, 45.0, -450.0).unwrap();
+    assert!(ring.closed);
+    assert_eq!(ring.segments.len(), 9);
+    near(ring.start, point(2.0 * h, 2.0 * h));
+    let Line(join) = ring.segments[4] else {
+        panic!("{ring:?}");
+    };
+    near(join, point(h, h));
+    let outer = [(h, -h), (-h, -h), (-h, h), (h, h)];
+    let inner = [(-h, h), (-h, -h), (h, -h), (h, h)];
+    for (i, (x, y)) in outer.into_iter().enumerate() {
+        near(cubic(ring.segments[i])[2], point(2.0 * x, 2.0 * y));
+    }
+    for (i, (x, y)) in inner.into_iter().enumerate() {
+        near(cubic(ring.segments[i + 5])[2], point(x, y));
+    }
+}
+
+#[test]
+fn a_long_arc_preserves_its_start_angle_and_turns_each_tangent() {
+    let path = arc(ORIGIN, 1.0, 30.0, 270.0).unwrap();
+    assert_eq!(path.segments.len(), 3);
+    near(path.start, point(0.866_025_403_8, 0.5));
+    near(cubic(path.segments[0])[2], point(-0.5, 0.866_025_403_8));
+    let [a, b, end] = cubic(path.segments[1]);
+    near(a, point(-0.978_292_623_5, 0.589_883_028_9));
+    near(b, point(-1.142_167_778_7, -0.021_707_376_5));
+    near(end, point(-0.866_025_403_8, -0.5));
+    near(cubic(path.segments[2])[2], point(0.5, -0.866_025_403_8));
+}
+
+#[test]
 fn the_needle_has_a_centered_base_and_a_tip_at_the_radius() {
     let path = needle(point(3.0, -4.0), 10.0, 90.0, 2.0).unwrap();
     assert!(path.closed);
