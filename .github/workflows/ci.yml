@@ -1,8 +1,17 @@
 name: CI
 
+# Branch rules require these jobs by name.
+# - The Test jobs are separate and not a matrix. A skipped matrix job reports its
+#   name unexpanded, so a required check would wait forever.
+# - `edited` reruns the jobs when a pull request moves to another base. A title
+#   edit sends it too. Do not skip jobs for it: a skipped job counts as passed.
+# - Each run on main has a concurrency group of its own, so a later merge cannot
+#   cancel it. A new push to a pull request replaces its old run.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
   schedule:
     - cron: "41 7 * * 1"
 
@@ -10,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -52,6 +61,8 @@ jobs:
     timeout-minutes: 30
     env:
       ARTIC_REQUIRE_GPU: "1"
+      # Artic asks only for DX12 on Windows by default, and its renderer refuses
+      # the DX12 adapter of these runners. These two select lavapipe.
       WGPU_BACKEND: vulkan
       WGPU_ADAPTER_NAME: llvmpipe
     steps:
