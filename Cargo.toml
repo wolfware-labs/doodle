@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/doodle-controls",
+    "crates/doodle-core",
+    "crates/doodle-engine",
+    "crates/doodle-test",
+    "crates/doodle-theme",
+    "crates/doodle-ui",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+authors = ["Wolfware LLC"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/wolfware-labs/doodle"
+
+[workspace.dependencies]
+artic-core = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Support
+    url: https://github.com/wolfware-labs/doodle#support
+    about: Contact support@wolfware.dev for help with Doodle.
+  - name: Security vulnerability
+    url: https://github.com/wolfware-labs/doodle/security/advisories/new
+    about: Report a security problem privately.

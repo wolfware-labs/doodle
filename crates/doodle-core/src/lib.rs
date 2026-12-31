@@ -1,0 +1,16 @@
+//! Shared property and theme declarations for Doodle.
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn crate_names_and_artic_property() {
+        use artic_core::property::{Affects, Inheritance, Property, PropertyKey};
+
+        static WIDTH: PropertyKey<f64> =
+            PropertyKey::new("Width", Affects::LAYOUT, Inheritance::None);
+
+        assert_eq!(Property::new(&WIDTH, 2.5).get(), 2.5);
+        assert_eq!(env!("CARGO_PKG_NAME"), "doodle-core");
+        assert_eq!(env!("CARGO_CRATE_NAME"), "doodle_core");
+    }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "doodle-ui"
+description = "The public interface to Doodle controls for Artic applications."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "doodle"
+
+[lints]
+workspace = true
