@@ -1,0 +1,118 @@
+name: CI
+
+# Branch rules require these jobs by name.
+# - The Test jobs are separate and not a matrix. A skipped matrix job reports its
+#   name unexpanded, so a required check would wait forever.
+# - `edited` reruns the jobs when a pull request moves to another base. A title
+#   edit sends it too. Do not skip jobs for it: a skipped job counts as passed.
+# - Each run on main has a concurrency group of its own, so a later merge cannot
+#   cancel it. A new push to a pull request replaces its old run.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 7 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  test-ubuntu:
+    name: Test (ubuntu-latest)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ARTIC_REQUIRE_GPU: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - uses: wolfware-labs/artic/.github/actions/setup-lavapipe@33470c9f8c1409b266392192add072e8b51bc363 # untagged, Mesa 26.2.6
+      - run: cargo build --locked --workspace --all-targets
+      - run: cargo test --locked --workspace
+
+  test-macos:
+    name: Test (macos-latest)
+    if: github.event_name != 'schedule'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      ARTIC_REQUIRE_GPU: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - run: cargo build --locked --workspace --all-targets
+      - run: cargo test --locked --workspace
+
+  test-windows:
+    name: Test (windows-latest)
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      ARTIC_REQUIRE_GPU: "1"
+      # Artic asks only for DX12 on Windows by default, and its renderer refuses
+      # the DX12 adapter of these runners. These two select lavapipe.
+      WGPU_BACKEND: vulkan
+      WGPU_ADAPTER_NAME: llvmpipe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - uses: wolfware-labs/artic/.github/actions/setup-lavapipe@33470c9f8c1409b266392192add072e8b51bc363 # untagged, Mesa 26.2.6
+      - run: cargo build --locked --workspace --all-targets
+      - run: cargo test --locked --workspace
+
+  lint:
+    name: Lint
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - run: cargo fmt --all --check
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  docs:
+    name: Docs
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RUSTDOCFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - run: cargo doc --locked --workspace --no-deps
+
+  deny:
+    name: Deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-deny@0.20.2
+          fallback: none
+      - run: cargo deny --locked check
