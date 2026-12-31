@@ -1,0 +1,5 @@
+# A control can catch a change in the engine.
+test_workspace = true
+
+# The baseline covers mutated packages alone. Each mutant runs all workspace tests.
+minimum_test_timeout = 300
