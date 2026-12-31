@@ -129,8 +129,11 @@ fn run_settings<N: Into<NodeId>>(
     if missing == failures.len() {
         let thread = std::thread::current();
         let test = thread.name().unwrap_or("<test-name>");
+        // Cargo sets this to the package of the running test.
+        let package = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "<package>".into());
         failures.push(format!(
-            "To record from the calling crate, run ARTIC_UPDATE_GOLDENS=1 cargo test --locked -- {test} --exact"
+            "To record, run the command below. If another test target of the package has a test with this name, add --test <target> or --lib after the package.\n\
+             ARTIC_UPDATE_GOLDENS=1 cargo test --locked -p {package} -- {test} --exact"
         ));
     } else if missing > 0 {
         failures.push("Resolve the other failures before recording missing images. Recording rewrites every image in this test.".into());

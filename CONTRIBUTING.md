@@ -43,7 +43,7 @@ cargo test --locked -p doodle-test --test harness -- --nocapture
 
 Compare the expected PNG with `*.actual.png` beside it. Red pixels in `*.diff.png` mark differences. A size mismatch produces only the actual image. On CI, download the failed platform's `goldens-<OS>` artifact. If a change is intentional, show the maintainer both images, explain why and get approval before replacing the expected image.
 
-For a first recording or an approved change, select the package, test target and exact test name. This example writes `swatch.png`. Check every image the test covers first, since one run writes all of them.
+For a first recording or an approved change, select the package, test target and exact test name. This example writes `swatch.png`. Check every image the test covers first, since one run writes all of them. When every failed image is missing, the test prints this command for its own package, in Unix shell form. In PowerShell, use the block below with the printed package and test name.
 
 ```sh
 ARTIC_REQUIRE_GPU=1 ARTIC_UPDATE_GOLDENS=1 cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture

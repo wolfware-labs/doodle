@@ -161,8 +161,11 @@ fn prints_the_recording_command_once_when_every_failure_is_missing() {
     .unwrap_err();
     let thread = std::thread::current();
     let name = thread.name().expect("a named test");
-    let command = format!("ARTIC_UPDATE_GOLDENS=1 cargo test --locked -- {name} --exact");
-    assert_eq!(error.matches(&command).count(), 1, "{error}");
+    let command = format!(
+        "\nTo record, run the command below. If another test target of the package has a test with this name, add --test <target> or --lib after the package.\n\
+         ARTIC_UPDATE_GOLDENS=1 cargo test --locked -p doodle-test -- {name} --exact"
+    );
+    assert_eq!(error.matches("ARTIC_UPDATE_GOLDENS").count(), 1, "{error}");
     assert!(error.ends_with(&command), "{error}");
     for stem in ["swatch.one", "swatch.two"] {
         let path = dir.path(stem);
@@ -204,6 +207,7 @@ fn a_panic_is_one_settings_failure() {
     }
     assert!(error.contains("second swatch failed to build"), "{error}");
     assert!(!error.contains("ARTIC_UPDATE_GOLDENS"), "{error}");
+    assert!(!error.contains("before recording"), "{error}");
 }
 
 #[test]
