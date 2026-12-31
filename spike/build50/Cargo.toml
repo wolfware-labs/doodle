@@ -1,0 +1,13 @@
+[package]
+name = "build50"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+plain = []
+derived = ["dep:record-derive"]
+closures = []
+
+[dependencies]
+record-derive = { path = "../derive", optional = true }

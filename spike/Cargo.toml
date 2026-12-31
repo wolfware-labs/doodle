@@ -1,0 +1,3 @@
+[workspace]
+members = ["readers", "derive", "build50"]
+resolver = "3"
