@@ -143,10 +143,67 @@ fn reports_both_mismatches_and_a_missing_golden() {
         assert_eq!(Image::load(path).unwrap(), blue);
     }
     assert!(!paths[1].exists());
+    assert!(error.ends_with("Resolve the other failures before recording missing images. Recording rewrites every image in this test."), "{error}");
+    assert!(!error.contains("ARTIC_UPDATE_GOLDENS"), "{error}");
+}
+
+#[test]
+fn prints_the_recording_command_once_when_every_failure_is_missing() {
+    let dir = Scratch::new("missing");
+    let error = run_settings(
+        &mut FirstColor,
+        "swatch",
+        SIZE,
+        &["one", "two"],
+        Swatch::build,
+        |stem| Golden::at(dir.path(stem)),
+    )
+    .unwrap_err();
     let thread = std::thread::current();
     let name = thread.name().expect("a named test");
     let command = format!("ARTIC_UPDATE_GOLDENS=1 cargo test --locked -- {name} --exact");
-    assert!(error.contains(&command), "{error}");
+    assert_eq!(error.matches(&command).count(), 1, "{error}");
+    assert!(error.ends_with(&command), "{error}");
+    for stem in ["swatch.one", "swatch.two"] {
+        let path = dir.path(stem);
+        assert!(
+            error.contains(&format!("{stem}: no golden at {}", path.display())),
+            "{error}"
+        );
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn a_panic_is_one_settings_failure() {
+    let dir = Scratch::new("panic");
+    let blue = solid([0, 0, 255, 255]);
+    let settings = ["a", "b", "c"];
+    for setting in settings {
+        blue.save(&dir.path(&format!("swatch.{setting}"))).unwrap();
+    }
+    let builds = Cell::new(0);
+    let error = run_settings(
+        &mut FirstColor,
+        "swatch",
+        SIZE,
+        &settings,
+        |tree| {
+            builds.set(builds.get() + 1);
+            if builds.get() == 2 {
+                panic!("second swatch failed to build");
+            }
+            Swatch::build(tree)
+        },
+        |stem| Golden::at(dir.path(stem)),
+    )
+    .unwrap_err();
+    assert_eq!(builds.get(), 3);
+    for setting in settings {
+        assert!(error.contains(&format!("swatch.{setting}: ")), "{error}");
+    }
+    assert!(error.contains("second swatch failed to build"), "{error}");
+    assert!(!error.contains("ARTIC_UPDATE_GOLDENS"), "{error}");
 }
 
 #[test]

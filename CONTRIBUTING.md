@@ -14,9 +14,9 @@ Deny uses [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) 0.20.2 to ch
 
 | Job | Local command |
 | --- | --- |
-| Test (ubuntu-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture` then `cargo test --locked --workspace` |
-| Test (macos-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture` then `cargo test --locked --workspace` |
-| Test (windows-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture` then `cargo test --locked --workspace` |
+| Test (ubuntu-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- --nocapture` then `cargo test --locked --workspace --no-fail-fast` |
+| Test (macos-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- --nocapture` then `cargo test --locked --workspace --no-fail-fast` |
+| Test (windows-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- --nocapture` then `cargo test --locked --workspace --no-fail-fast` |
 | Lint | `cargo fmt --all --check` then `cargo clippy --locked --workspace --all-targets -- -D warnings` |
 | Docs | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps` |
 | Deny | `cargo deny --locked check` |
@@ -33,12 +33,12 @@ Start with [the swatch tests](crates/doodle-test/tests/harness.rs). Build the co
 
 For the image test, call `doodle_test::looks` inside `artic_vello::testing::with_renderer`. Check the result of `looks` inside the closure. Pass only an unavailable adapter to `artic_test::require::no_gpu`. Use `Matrix::Full` for a control's appearance and `Matrix::One` for cases independent of visual settings. Both currently run the default setting once.
 
-Pass `|stem| artic_test::golden!(stem)` to store each PNG in the calling crate's `tests/goldens` folder. The default allows up to 0.1% of pixels to differ. For text, import `artic_test::golden::Tolerance` and use `|stem| artic_test::golden!(stem).with_tolerance(Tolerance::text())` to allow 0.6% for differences along glyph edges.
+Pass `|stem| artic_test::golden!(stem)` to store each PNG in the calling crate's `tests/goldens` folder. Give each test in a crate a unique image name so a passing test cannot remove another test’s failure images. The default allows up to 0.1% of pixels to differ. For text, import `artic_test::golden::Tolerance` and use `|stem| artic_test::golden!(stem).with_tolerance(Tolerance::text())` to allow 0.6% for differences along glyph edges.
 
 Run the test with updates off first. Each Test job also runs this command to show the adapter in the log.
 
 ```sh
-cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture
+cargo test --locked -p doodle-test --test harness -- --nocapture
 ```
 
 Compare the expected PNG with `*.actual.png` beside it. Red pixels in `*.diff.png` mark differences. A size mismatch produces only the actual image. On CI, download the failed platform's `goldens-<OS>` artifact. If a change is intentional, show the maintainer both images, explain why and get approval before replacing the expected image.
@@ -47,6 +47,15 @@ For a first recording or an approved change, select the package, test target and
 
 ```sh
 ARTIC_REQUIRE_GPU=1 ARTIC_UPDATE_GOLDENS=1 cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture
+```
+
+In PowerShell, the variables stay set for the whole session, so run the last line before repeating the test even if recording fails.
+
+```powershell
+$env:ARTIC_REQUIRE_GPU = "1"
+$env:ARTIC_UPDATE_GOLDENS = "1"
+cargo test --locked -p doodle-test --test harness -- swatch_golden --exact --nocapture
+Remove-Item Env:ARTIC_UPDATE_GOLDENS
 ```
 
 Review the PNGs and rerun the first command with updates off. Commit only the expected images.

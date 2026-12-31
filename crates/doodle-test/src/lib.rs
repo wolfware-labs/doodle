@@ -25,7 +25,9 @@
 //! ```
 
 use accesskit::TreeUpdate;
+use artic_core::dispatcher::Dispatcher;
 use artic_core::error::Chain;
+use artic_core::reactive::flush_effects;
 use artic_core::tree::{NodeId, UiTree};
 use artic_element::{ElementTypes, TemplateLimits, apply_templates};
 use artic_platform::{
@@ -33,6 +35,7 @@ use artic_platform::{
 };
 use artic_render::{PhysicalSize, Renderer, SurfaceId};
 use artic_test::golden::{self, Golden, GoldenError};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Which visual settings to compare for a control.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,11 +50,20 @@ pub enum Matrix {
 /// Builds and draws a fresh tree for each setting and checks its image.
 ///
 /// Pass `|stem| artic_test::golden!(stem)` to keep images in the calling crate.
+/// Choose a unique image name per test in the crate so a passing test cannot
+/// remove another test's failure images.
 /// A zero width or height still exercises layout without drawing any pixels.
 ///
 /// # Errors
 ///
 /// Reports all settings that failed to prepare, render or match their golden.
+/// A panic during building or preparation counts as a failure of that setting.
+/// Fix that panic first. Tasks and effects belong to the thread and can run
+/// during the next setting, causing further failures.
+///
+/// # Panics
+///
+/// A panic while drawing ends the run.
 pub fn looks<N: Into<NodeId>>(
     renderer: &mut impl Renderer,
     name: &str,
@@ -74,8 +86,18 @@ fn run_settings<N: Into<NodeId>>(
     build: impl Fn(&mut UiTree) -> N,
     at: impl Fn(&str) -> Golden,
 ) -> Result<(), String> {
+    let mut missing = 0;
     let mut check = |stem: &str| {
-        let (frame, _) = prepare(size, &build)?;
+        // Each setting gets a fresh tree, text engine and pipeline. Drawing shares the renderer.
+        let (frame, _) =
+            catch_unwind(AssertUnwindSafe(|| prepare(size, &build))).map_err(|panic| {
+                let message = panic
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("no message");
+                format!("preparation panicked: {message}")
+            })??;
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
@@ -83,12 +105,8 @@ fn run_settings<N: Into<NodeId>>(
             .map_err(|error| Chain(&error).to_string())?;
         at(stem).check(&image).map_err(|error| match error {
             GoldenError::Missing { golden } => {
-                let thread = std::thread::current();
-                let test = thread.name().unwrap_or("<test-name>");
-                format!(
-                    "no golden at {}. To record from the calling crate, run ARTIC_UPDATE_GOLDENS=1 cargo test --locked -- {test} --exact",
-                    golden.display(),
-                )
+                missing += 1;
+                format!("no golden at {}", golden.display())
             }
             _ => Chain(&error).to_string(),
         })
@@ -106,10 +124,18 @@ fn run_settings<N: Into<NodeId>>(
         }
     }
     if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(failures.join("\n"))
+        return Ok(());
     }
+    if missing == failures.len() {
+        let thread = std::thread::current();
+        let test = thread.name().unwrap_or("<test-name>");
+        failures.push(format!(
+            "To record from the calling crate, run ARTIC_UPDATE_GOLDENS=1 cargo test --locked -- {test} --exact"
+        ));
+    } else if missing > 0 {
+        failures.push("Resolve the other failures before recording missing images. Recording rewrites every image in this test.".into());
+    }
+    Err(failures.join("\n"))
 }
 
 /// Builds and lays out a control and returns its complete accessibility tree.
@@ -144,8 +170,21 @@ fn mount<N: Into<NodeId>>(
             "root {root:?} is not a registered element in this tree"
         ));
     }
+    // Artic's runner drains pending work on both sides of the template pass.
+    drain();
     apply_templates(&mut tree, &types, root, TemplateLimits::default());
+    drain();
     Ok((tree, types, root))
+}
+
+fn drain() {
+    loop {
+        Dispatcher::run_pending();
+        flush_effects();
+        if Dispatcher::is_idle() {
+            break;
+        }
+    }
 }
 
 fn prepare<N: Into<NodeId>>(
@@ -234,19 +273,43 @@ mod tests {
         );
     }
 
+    #[derive(Debug)]
+    struct Unregistered;
+
+    impl Object for Unregistered {
+        fn visit_properties(&self, _visitor: &mut PropertyVisitor<'_>) {}
+    }
+
     #[test]
     fn rejects_an_unregistered_root() {
-        #[derive(Debug)]
-        struct Unregistered;
-        impl Object for Unregistered {
-            fn visit_properties(&self, _visitor: &mut PropertyVisitor<'_>) {}
-        }
-
         let error = prepare(PhysicalSize::new(1, 1), |tree| {
             tree.alloc_typed(Unregistered)
         })
         .unwrap_err();
         assert!(error.contains("registered"), "{error}");
+    }
+
+    #[test]
+    #[should_panic(expected = "is not a registered element in this tree")]
+    fn describe_panics_on_an_unregistered_root() {
+        describe(PhysicalSize::new(1, 1), |tree| {
+            tree.alloc_typed(Unregistered)
+        });
+    }
+
+    #[test]
+    fn looks_names_each_setting_that_cannot_be_prepared() {
+        let error = run_settings(
+            &mut FirstColor,
+            "bad",
+            PhysicalSize::new(1, 1),
+            &["one", "two"],
+            |tree| tree.alloc_typed(Unregistered),
+            |_| panic!("an unregistered root cannot produce an image"),
+        )
+        .unwrap_err();
+        assert!(error.contains("bad.one: root"), "{error}");
+        assert!(error.contains("bad.two: root"), "{error}");
     }
 
     #[test]

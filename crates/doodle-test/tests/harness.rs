@@ -2,12 +2,21 @@
 mod swatch;
 
 use accesskit::{Node, NodeId, Rect, Role, TreeId, TreeUpdate};
+use artic_core::Object;
+use artic_core::dispatcher::Dispatcher;
+use artic_core::property::PropertyVisitor;
+use artic_core::reactive::{Scope, Signal, effect};
 use artic_core::tree::UiTree;
 use artic_element::testing::TemplateHost;
-use artic_render::{PhysicalSize, RenderError, Renderer, Scene, SurfaceView, TargetKind};
+use artic_element::{AccessCx, Element, RenderCx};
+use artic_layout::{ArrangeCx, Layoutable, MeasureCx, Size};
+use artic_render::{
+    PhysicalSize, RenderError, Renderer, Scene, SceneBuilder, SurfaceView, TargetKind,
+};
 use artic_vello::testing::with_renderer;
 use doodle_test::{Matrix, describe, looks};
 use std::cell::Cell;
+use std::rc::Rc;
 use swatch::Swatch;
 
 fn node(update: &TreeUpdate, id: NodeId) -> &Node {
@@ -94,6 +103,76 @@ fn describe_applies_the_template_before_layout() {
     assert_eq!(child.role(), Role::Group);
     assert_eq!(child.label(), Some("Readings"));
     assert_eq!(child.bounds(), Some(Rect::new(0.0, 0.0, 92.0, 37.0)));
+}
+
+#[derive(Debug)]
+struct Reading(Rc<Cell<f64>>);
+
+impl Object for Reading {
+    fn visit_properties(&self, _visitor: &mut PropertyVisitor<'_>) {}
+}
+
+impl Layoutable for Reading {
+    fn measure(&self, _cx: &mut MeasureCx<'_>, _available: Size) -> Size {
+        Size::new(10.0, 10.0)
+    }
+
+    fn arrange(&self, _cx: &mut ArrangeCx<'_>, _rect: artic_layout::Rect) {}
+}
+
+impl Element for Reading {
+    fn render(&self, _cx: &mut RenderCx<'_>, _scene: &mut SceneBuilder) {}
+
+    fn accessibility(&self, cx: &AccessCx<'_>) -> Node {
+        let mut node = cx.container();
+        node.set_role(Role::Meter);
+        node.set_numeric_value(self.0.get());
+        node
+    }
+}
+
+artic_element::element_type!(Reading);
+
+#[test]
+fn describe_settles_the_builders_writes_before_the_template() {
+    thread_local! {
+        static READING: Cell<f64> = const { Cell::new(0.0) };
+    }
+
+    READING.set(0.0);
+    let scope = Scope::new_root();
+    let update = describe(PhysicalSize::new(10, 10), |tree| {
+        scope.run(|| {
+            let reading = Signal::new(0.0);
+            effect(move || {
+                let value = reading.get();
+                if value > 0.0 {
+                    Dispatcher::post_local(move || READING.set(value));
+                }
+            });
+            reading.set(7.0);
+        });
+        tree.alloc_typed(TemplateHost::new(|tree| {
+            tree.alloc_typed(Reading(Rc::new(Cell::new(READING.get()))))
+                .id()
+        }))
+    });
+    scope.dispose();
+    let child = node(&update, root(&update).children()[0]);
+    assert_eq!(child.numeric_value(), Some(7.0));
+}
+
+#[test]
+fn describe_settles_the_templates_tasks_before_layout() {
+    let host = TemplateHost::new(|tree| {
+        let reading = Rc::new(Cell::new(0.0));
+        let child = tree.alloc_typed(Reading(Rc::clone(&reading)));
+        Dispatcher::post_local(move || reading.set(7.0));
+        child.id()
+    });
+    let update = describe(PhysicalSize::new(10, 10), |tree| tree.alloc_typed(host));
+    let child = node(&update, root(&update).children()[0]);
+    assert_eq!(child.numeric_value(), Some(7.0));
 }
 
 #[test]
