@@ -2,6 +2,8 @@
 //! `docs/architecture.md`. Each rule sentence must match in the document and `RULES`.
 //! The engine check follows every dependency kind, including the dev-dependencies
 //! of the crates it reaches.
+//! Every local crate in the graph must be a workspace member, even if only
+//! an outside crate depends on it.
 //! A `[patch]` pointing Artic at a local clone fails this test because the
 //! clone is a local crate outside the workspace.
 
@@ -273,6 +275,17 @@ fn check(doc: &str, metadata: &Value) -> Result<(), String> {
             "{DOC}: layer table lists crates outside the workspace"
         ));
     }
+    for (&id, edges) in &graph.edges {
+        for &Edge { to, kind } in edges {
+            if graph.local.contains(to) && !graph.members.contains(to) {
+                let from = graph.names[id];
+                let name = graph.names[to];
+                return Err(format!(
+                    "{from} -{kind}-> {name}\n  {name} is a local crate outside the workspace"
+                ));
+            }
+        }
+    }
     for &id in &graph.members {
         let from = graph.names[id];
         if from == "doodle-engine" {
@@ -280,11 +293,6 @@ fn check(doc: &str, metadata: &Value) -> Result<(), String> {
         }
         for &Edge { to, kind } in &graph.edges[id] {
             let name = graph.names[to];
-            if graph.local.contains(to) && !graph.members.contains(to) {
-                return Err(format!(
-                    "{from} -{kind}-> {name}\n  {name} is a local crate outside the workspace"
-                ));
-            }
             let rule = if id == to {
                 (kind != "dev").then_some(SELF)
             } else {
@@ -488,6 +496,23 @@ fn local_crate_outside_workspace() {
         check(&document(), &graph),
         Err(
             "doodle-engine -normal-> article\n  article is a local crate outside the workspace"
+                .into()
+        )
+    );
+}
+
+#[test]
+fn indirect_local_crate_outside_workspace() {
+    let mut graph = valid();
+    let nodes = &mut graph["resolve"]["nodes"];
+    let gallery = nodes[6]["deps"].as_array_mut().unwrap();
+    assert_eq!(gallery.pop().unwrap()["pkg"], "p10");
+    nodes[9]["deps"] = json!([{"pkg":"p10","dep_kinds":[{"kind":null}]}]);
+    graph["packages"][10]["source"] = Value::Null;
+    assert_eq!(
+        check(&document(), &graph),
+        Err(
+            "artic-launch -normal-> artic-vello\n  artic-vello is a local crate outside the workspace"
                 .into()
         )
     );
