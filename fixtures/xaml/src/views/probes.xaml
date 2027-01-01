@@ -1,0 +1,6 @@
+<StackPanel xmlns="https://artic.rs/ui"
+            xmlns:d="https://doodleui.dev/ui"
+            xmlns:x="https://artic.rs/markup">
+  <d:ProbeLamp x:Name="lamp"/>
+  <d:ProbeTile x:Name="tile"/>
+</StackPanel>

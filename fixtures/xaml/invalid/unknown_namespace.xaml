@@ -1,0 +1,4 @@
+<StackPanel xmlns="https://artic.rs/ui"
+            xmlns:d="https://doodleui.dev/iu">
+  <d:ProbeTile/>
+</StackPanel>

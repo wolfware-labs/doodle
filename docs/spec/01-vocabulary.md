@@ -4,7 +4,15 @@ This is the planned vocabulary. No control exists yet, and each linked issue add
 
 A gauge displays a `Value`. A slider edits one. Both take `Minimum` and `Maximum` for the ends of the scale.
 
-Doodle builds its own controls on Artic primitives. In XAML, declare `xmlns:d="https://doodleui.dev/ui"` and use the `d:` prefix for Doodle types. A new control must meet the [control checklist](#control-checklist).
+Doodle builds its own controls on Artic primitives. A new control must meet the [control checklist](#control-checklist).
+
+## Package and XAML namespace
+
+Install `doodle-ui` and use `doodle` in Rust. In XAML use `xmlns:d="https://doodleui.dev/ui"`. This address names several defining crates. Nothing downloads from it. `using:doodle` looks for the exact defining path, so it misses re-exports. With the address, the same `d:` prefix works for types from different crates.
+
+List `artic` and `doodle-ui` in both `[dependencies]` and `[build-dependencies]`. The app uses the types at run time. The build script needs their registrations to compile the views. Enable `xaml-compiler` on both build dependencies only.
+
+In [the app's build script](../../README.md#compile-xaml-views), start with Artic's maps. Call `doodle::xaml::add_namespaces` to associate the address with the crates that define Doodle types. Call `doodle::xaml::add_paths` so the generated Rust code can reach those crates through `doodle`, for example at `::doodle::controls`. Pass the paths to `artic::view::compile_dir` when compiling the views.
 
 ## Shared vocabulary
 
