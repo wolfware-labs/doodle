@@ -108,6 +108,7 @@ def cargo(*args, stderr=subprocess.PIPE):
     env["CARGO_TERM_QUIET"] = "true"
     env["CARGO_TERM_VERBOSE"] = "false"
     env["CARGO_TERM_COLOR"] = "never"
+    env["CARGO_TERM_PROGRESS_WHEN"] = "never"
     env["ARTIC_REQUIRE_GPU"] = "1"
     return subprocess.run(["cargo", *args], env=env, stdout=subprocess.PIPE, stderr=stderr)
 

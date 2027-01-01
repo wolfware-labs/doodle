@@ -496,6 +496,11 @@ fn z() {
         with patch.dict(os.environ, CARGO_TERM_VERBOSE="true"):
             self.assertIn("test failed in crate doodle-core", self.check())
 
+    def test_progress_bar_is_turned_off(self):
+        Path(".cargo").mkdir()
+        Path(".cargo/config.toml").write_text('[term]\nprogress = { when = "always", width = 80 }\n', encoding="utf-8")
+        self.check_build_script_failure(Path("crates/doodle-core"), "crate doodle-core")
+
     def test_macro_output_before_a_compiler_error_is_ignored(self):
         outside = self.outside_dependency()
         with (outside / "Cargo.toml").open("a", encoding="utf-8") as file:
