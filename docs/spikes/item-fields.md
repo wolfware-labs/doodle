@@ -1,8 +1,8 @@
 # Reading item fields
 
-Use `#[derive(Record)]` for [#54](https://github.com/wolfware-labs/doodle/issues/54). The derive gives a grid a list of columns even when there are no rows. A chart can look up a field named in a view. Keep the trait public so an app can supply the same table by hand, using a local wrapper for a type from another crate.
+Use `#[derive(Record)]` for [#54](https://github.com/wolfware-labs/doodle/issues/54). The derive gives a grid a list of columns even when there are no rows. It should list only the fields marked `pub`, and `#[record(skip)]` should leave out a public one. A chart can look up a field named in a view. Keep the trait public so an app can supply the same table by hand. A type from another crate needs a local wrapper, and the list then holds the wrapper. The experiment built its manual table without the trait and did not try a wrapper.
 
-For [#49](https://github.com/wolfware-labs/doodle/issues/49), resolve the name and kind when the list or field name changes. Read a run of numbers into a reusable slice of `Option<f64>`. Blocks of 256 used **38% fewer user instructions** than a dynamic call for each number in all eight comparisons. Keep single reads for individual cells and borrow text from the row. The measurements cover field access alone. They do not predict frame times or establish an optimal block size.
+For [#49](https://github.com/wolfware-labs/doodle/issues/49), resolve the name and kind when the list or field name changes. Read a run of numbers into a reusable slice of `Option<f64>`. Blocks of 256 used **38% fewer user instructions** than a dynamic call for each number in all eight comparisons. CPU times overlapped and showed no clear gain. Keep single reads for individual cells and borrow text from the row. The measurements cover field access alone. They do not predict frame times or establish an optimal block size.
 
 ## What an app writes
 
@@ -39,7 +39,7 @@ That is **8 lines with the derive and 11 with closures**, including the view. Th
 
 ## What the reader sees
 
-Both tables expose Celsius as a required number and Label as required text, in that order. The source stores the selected function pointers. The control sees a `&dyn Source`, so it can read rows without knowing their Rust type.
+Both tables expose Celsius as a required number and Label as required text, in that order. The prototype's source stores one number getter and one text getter over a borrowed slice. The dynamic calls go through a `&dyn Source`, whose methods hide the Rust type of the rows. This is the prototype's reader, not the interface for #49. That one also needs the row count, the list of columns, the name of the item type, changes, several fields at once, and text that is missing or formatted. The experiment did not use an observable list.
 
 ```rust
 pub type Number<T> = fn(&T) -> Option<f64>;
@@ -61,6 +61,7 @@ The lifetime on the text getter ties the result to the row. A getter cannot retu
 | Optional values | A separate numeric fixture kept `None` in its original slot. The derive accepts only bare `f64` and `String`. | Mark optional columns. Show missing values as gaps or blank cells. |
 | Dates and times | Neither table has a date or time getter. A local `struct Date(i32);` would need a new getter kind. | Use the date crate that [#62](https://github.com/wolfware-labs/doodle/issues/62) will choose. |
 | Nested values | The derive rejects unknown types. A closure could expose `&r.address.city` under a flat name. This case was not measured. | Keep dotted paths out of lookup. |
+| Which fields are listed | The prototype lists every named field, and has no way to leave one out. | List only the fields marked `pub`. Ship `#[record(skip)]` with the first version. Keep a field that is not listed out of lookup, suggestions and error text. |
 
 ## Wrong fields
 
@@ -74,7 +75,7 @@ Unknown Reading.Other. Fields: Celsius, Label
 Reading.Celsius has no field table
 ```
 
-The prototype rejects duplicate names. It matches names exactly. For a suggestion, it considers names of equal byte length with at most one differing byte after ignoring ASCII case. In #49, cache a failed resolution too. Report it once per control and name, leave the control visible and allow templates without a table. [#80](https://github.com/wolfware-labs/doodle/issues/80) covers build-time checks in views.
+The prototype rejects duplicate names. It matches names exactly. For a suggestion, it considers names of equal byte length with at most one differing byte after ignoring ASCII case. In #49, cache a failed resolution too. Report it once per control and name, and leave the control visible. A list whose items have no table must still work with templates. The prototype receives its table from Rust code, so how a source made from any list finds the table of its item type is still open for #54. [#80](https://github.com/wolfware-labs/doodle/issues/80) covers build-time checks in views.
 
 Misspelling the Rust member inside a closure fails before the app runs. Rust 1.99.1 printed this diagnostic.
 
@@ -93,7 +94,7 @@ help: a field with a similar name exists
 
 ## Reading 100,000 rows
 
-The measured sources are in `spike/` at prototype commit `0324034753917be73dfd1cd98ed0ee0fd751ae62`. The prototype has its own Cargo workspace.
+The measured sources are in [`spike/`](https://github.com/wolfware-labs/doodle/tree/0324034753917be73dfd1cd98ed0ee0fd751ae62/spike) at prototype commit `0324034753917be73dfd1cd98ed0ee0fd751ae62`. The prototype has its own Cargo workspace.
 
 All results use an Intel Core i9-11950H with 8 cores and 16 hardware threads, Ubuntu 26.04.1 LTS, Linux 7.0.0-48-generic x86_64, Rust 1.99.1 (58cf8f9c3), LLVM 23.1.1 and Cargo's default release profile. The host was busy. **CPU times are provisional.** Load is the one-minute system load sampled during and at the end of each run.
 
@@ -136,4 +137,4 @@ On the same machine and release profile, one Cargo job rebuilt only the item cra
 
 These provisional times sum user and system CPU for Cargo and its children. The separate macro crate took **2.34 CPU seconds** in one provisional build at load 102.0 to 103.6 with syn 3.0.10, quote 1.0.47 and their dependencies already built.
 
-For these 50 types the derive added 0.285 CPU seconds over direct fields on the warm median. Its warm samples overlapped the manual table's. I would accept that cost for automatic column discovery and one place to declare each field. Keep the manual trait implementation available for projections and wrappers.
+For these 50 types the derive added 0.285 CPU seconds over direct fields on the warm median. The manual table added 0.265, so most of that cost comes from having a table at all. The warm samples of the two overlapped. Each type has two fields, and the build leaves out the source reader that #49 adds for each item type. I would accept the cost for automatic column discovery and one place to declare each field. Keep the trait public for projections and wrappers.
