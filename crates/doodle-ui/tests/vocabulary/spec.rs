@@ -118,7 +118,7 @@ impl<'a> Spec<'a> {
             .split('|')
             .map(str::trim)
             .collect::<Vec<_>>();
-        if cells.contains(&"") {
+        if cells.contains(&"") || !has_no_html(text) {
             return None;
         }
         match (heading, cells.as_slice()) {
@@ -180,17 +180,29 @@ impl<'a> Spec<'a> {
     }
 }
 
-/// Whether the line is a paragraph or a list item. Everything that could hide a table starts in
-/// another way: a comment, a tag, a fence, an indented block, a quote.
+/// Whether the line is a paragraph or a list item that cannot hide a table. A fence, an indented
+/// block and a quote start in another way, and a comment or a tag is HTML.
 fn is_text(line: &str) -> bool {
     let numbered = line.split_once(". ").is_some_and(|(number, _)| {
         !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
     });
-    let code = line.starts_with('`') && !line.starts_with("``");
-    numbered
-        || code
+    let text = numbered
         || line.starts_with("- ")
-        || line.starts_with(|c: char| c.is_ascii_alphabetic())
+        || line.starts_with(|c: char| c == '`' || c.is_ascii_alphabetic());
+    text && has_no_html(line)
+}
+
+/// Whether every `<` of the line is inside a code span. A single backtick opens a span and the next
+/// one closes it. Double or unclosed backticks, and a backslash outside a span, are refused, because
+/// they can change where a span starts or ends.
+fn has_no_html(line: &str) -> bool {
+    let parts: Vec<_> = line.split('`').collect();
+    parts.len() % 2 == 1
+        && !line.contains("``")
+        && parts
+            .iter()
+            .step_by(2)
+            .all(|text| !text.contains(['<', '\\']))
 }
 
 fn name(cell: &str) -> Option<&str> {
@@ -278,6 +290,11 @@ fn invalid_cells_and_interrupted_tables_report_the_section_and_line() {
             "| Type | Name | Reason |\n|---|---|---|",
             "| Type | Name | Reason |\n|---|---|---|\n| `Entry` | `Value` | |",
         ),
+        (
+            EXCEPTIONS,
+            "| Type | Name | Reason |\n|---|---|---|",
+            "| Type | Name | Reason |\n|---|---|---|\n| `Entry` | `Value` | </table> |",
+        ),
         (PREFIXES, "| `Focus` | every control |", "| `Focus` | all |"),
     ] {
         let edited = page.replacen(from, to, 1);
@@ -302,6 +319,19 @@ fn lines_that_could_hide_a_table_are_refused() {
         (". item\n\n", "unsupported line . item"),
         (" \n", "unsupported line  "),
         ("Hidden | Table\n\n", "unexpected table row Hidden | Table"),
+        ("- <!--\n\n", "unsupported line - <!--"),
+        ("1. <!--\n\n", "unsupported line 1. <!--"),
+        ("Text <details>\n\n", "unsupported line Text <details>"),
+        ("`a` <details>\n\n", "unsupported line `a` <details>"),
+        ("Text ` <details>\n\n", "unsupported line Text ` <details>"),
+        (
+            "Text ``a` <details>`\n\n",
+            "unsupported line Text ``a` <details>`",
+        ),
+        (
+            "Text \\` <details> `\n\n",
+            "unsupported line Text \\` <details> `",
+        ),
     ] {
         let edited = page.replacen(header, &format!("{before}{header}"), 1);
         assert_eq!(
