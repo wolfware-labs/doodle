@@ -1,0 +1,286 @@
+//! Read the tables of Specification 1 without following any links.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+const TITLE: &str = "# Doodle Specification 1: Vocabulary";
+const SHARED: &str = "## Shared vocabulary";
+const CONTROLS: &str = "## Control types";
+const PARTS: &str = "## Controls Artic also has";
+const PROPERTIES: &str = "## Properties";
+const EVENTS: &str = "## Events";
+const OTHER: &str = "## Other names";
+const EXCEPTIONS: &str = "## Exceptions";
+const PREFIXES: &str = "## Theme key prefixes";
+
+const SECTIONS: &[(&str, &str)] = &[
+    ("## Package and XAML namespace", ""),
+    (SHARED, "| Set | Name | Kind | Binding | Meaning |"),
+    ("### Palette, density and look", ""),
+    (CONTROLS, "| Category | Type | Kind | Shared | Issue |"),
+    (PARTS, "| Control | Main Artic parts |"),
+    (PROPERTIES, "| Type | Property | Binding |"),
+    (EVENTS, "| Type | Event |"),
+    (OTHER, "| Attempted | Canonical |"),
+    (EXCEPTIONS, "| Type | Name | Reason |"),
+    (PREFIXES, "| Prefix | Member |"),
+    ("## Changing the vocabulary", ""),
+    ("## Control checklist", ""),
+];
+
+pub fn page() -> String {
+    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let path = root.join("../../docs/spec/01-vocabulary.md");
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+#[derive(Debug, Default)]
+pub struct Spec<'a> {
+    pub shared: Vec<(&'a str, &'a str, &'a str)>,
+    pub other: Vec<(&'a str, &'a str)>,
+    pub prefixes: Vec<(&'a str, Option<&'a str>)>,
+}
+
+impl<'a> Spec<'a> {
+    pub fn read(page: &'a str) -> Result<Self, String> {
+        let mut spec = Self::default();
+        let mut lines = page.lines().enumerate().peekable();
+        if lines.next() != Some((0, TITLE)) {
+            return Err(format!("line 1: expected {TITLE}"));
+        }
+
+        let mut headings = BTreeSet::new();
+        let mut tables = BTreeSet::new();
+        let mut section = (TITLE, "");
+        while let Some((index, line)) = lines.next() {
+            if line.trim_start().starts_with('#') {
+                section = *SECTIONS
+                    .iter()
+                    .find(|(name, _)| *name == line)
+                    .ok_or_else(|| format!("line {}: unknown heading {line}", index + 1))?;
+                if !headings.insert(line) {
+                    return Err(format!("line {}: repeated heading {line}", index + 1));
+                }
+            } else if line.contains('|') {
+                let (heading, columns) = section;
+                if !tables.insert(heading) || line != columns {
+                    return Err(format!(
+                        "{heading}, line {}: unexpected table row {line}",
+                        index + 1
+                    ));
+                }
+                let width = columns.split('|').count() - 2;
+                let separator = format!("{}|", "|---".repeat(width));
+                if lines.next().map(|(_, line)| line) != Some(&separator) {
+                    return Err(format!(
+                        "{heading}, line {}: expected {separator}",
+                        index + 2
+                    ));
+                }
+                let mut empty = true;
+                while let Some((row, text)) = lines.next_if(|(_, text)| !text.trim().is_empty()) {
+                    spec.row(heading, text).ok_or_else(|| {
+                        format!("{heading}, line {}: invalid row {text}", row + 1)
+                    })?;
+                    empty = false;
+                }
+                if empty && heading != EXCEPTIONS {
+                    return Err(format!("{heading}, line {}: empty table", index + 3));
+                }
+            }
+        }
+        for &(heading, columns) in SECTIONS {
+            if !headings.contains(heading) || (!columns.is_empty() && !tables.contains(heading)) {
+                return Err(format!("missing heading or table {heading}"));
+            }
+        }
+        Ok(spec)
+    }
+
+    fn row(&mut self, heading: &str, text: &'a str) -> Option<()> {
+        let cells = text
+            .strip_prefix('|')?
+            .strip_suffix('|')?
+            .split('|')
+            .map(str::trim)
+            .collect::<Vec<_>>();
+        if cells.contains(&"") {
+            return None;
+        }
+        match (heading, cells.as_slice()) {
+            (SHARED, &[set, member, kind, direction, _]) => {
+                let member = name(member)?;
+                let expected = match (kind, member) {
+                    ("event", _) => "-",
+                    ("property", "Selected") => "two-way",
+                    ("property", "Value") => "one-way; two-way in `Inputs`",
+                    ("property", _) => "one-way",
+                    _ => return None,
+                };
+                if direction != expected {
+                    return None;
+                }
+                self.shared.push((name(set)?, member, kind));
+            }
+            (CONTROLS, &[category, owner, kind, shared, issue]) => {
+                name(owner)?;
+                if !matches!(
+                    category,
+                    "AI" | "Automation"
+                        | "Charts"
+                        | "Data"
+                        | "Feedback"
+                        | "Inputs"
+                        | "Layout and navigation"
+                        | "Scheduling"
+                        | "Theming"
+                ) || !matches!(kind, "control" | "part" | "config" | "value")
+                    || (shared != "-" && !names(shared))
+                    || issue.strip_prefix('#')?.parse::<u32>().ok()? == 0
+                {
+                    return None;
+                }
+            }
+            (PARTS, &[owners, _]) if names(owners) => {}
+            (PROPERTIES, &[owner, property, "one-way" | "two-way" | "read-only"]) => {
+                name(owner)?;
+                name(property)?;
+            }
+            (EVENTS, &[owner, event]) | (EXCEPTIONS, &[owner, event, _]) => {
+                name(owner)?;
+                name(event)?;
+            }
+            (OTHER, &[attempted, canonical]) => {
+                self.other.push((name(attempted)?, name(canonical)?))
+            }
+            (PREFIXES, &[prefix, member]) => {
+                let owner = match member {
+                    "every control" => None,
+                    _ => Some(name(member)?),
+                };
+                self.prefixes.push((name(prefix)?, owner));
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+}
+
+fn name(cell: &str) -> Option<&str> {
+    let word = cell.strip_prefix('`')?.strip_suffix('`')?;
+    let mut bytes = word.bytes();
+    (bytes.next()?.is_ascii_alphabetic() && bytes.all(|b| b.is_ascii_alphanumeric()))
+        .then_some(word)
+}
+
+fn names(cell: &str) -> bool {
+    cell.split(", ").all(|part| name(part).is_some())
+}
+
+#[test]
+fn title_headings_and_table_headers_must_match() {
+    let page = page().replace("\r\n", "\n");
+    for (from, to) in [
+        (TITLE, "# Vocabulary"),
+        (CONTROLS, "## Types"),
+        (SHARED, "## Shared vocabulary\n## Shared vocabulary"),
+        (EVENTS, ""),
+        ("## Control checklist", ""),
+        ("| Prefix | Member |", "| Member | Prefix |"),
+        ("|---|---|---|---|---|", "|---|---|"),
+        ("| Type | Name | Reason |\n|---|---|---|", ""),
+        (PROPERTIES, "## Properties\n\n| Extra |\n|---|"),
+    ] {
+        let edited = page.replacen(from, to, 1);
+        assert!(
+            Spec::read(&edited).is_err(),
+            "accepted {from} changed to {to}"
+        );
+    }
+}
+
+#[test]
+fn invalid_cells_and_interrupted_tables_report_the_section_and_line() {
+    let page = page().replace("\r\n", "\n");
+    for (table, from, to) in [
+        (SHARED, "`Maximum` | property", "`Maximum` | setting"),
+        (
+            SHARED,
+            "`Density` | property | one-way",
+            "`Density` | property | two-way",
+        ),
+        (
+            SHARED,
+            "`Selected` | property | two-way",
+            "`Selected` | property | one-way",
+        ),
+        (SHARED, "one-way; two-way in `Inputs`", "one-way"),
+        (
+            SHARED,
+            "`ValueChanged` | event | -",
+            "`ValueChanged` | event | one-way",
+        ),
+        (CONTROLS, "| Charts | `AreaChart`", "| Plots | `AreaChart`"),
+        (CONTROLS, "`AreaChart` | control", "`AreaChart` | widget"),
+        (
+            CONTROLS,
+            "`Density`, `Scale` | #33",
+            "`Density`, Scale | #33",
+        ),
+        (CONTROLS, "| #33 |", "| #bad |"),
+        (PARTS, "| `Slider` | [focus]", "| Slider | [focus]"),
+        (PROPERTIES, "`Stacked` | one-way", "`Stacked` | sometimes"),
+        (
+            EVENTS,
+            "| `Breadcrumb` | `StepPicked` |",
+            "| `Breadcrumb` |",
+        ),
+        (
+            OTHER,
+            "| `Data` | `Items` |",
+            "| `Data` | `Items` | extra |",
+        ),
+        (OTHER, "| `Data` | `Items` |", "| `Data` | `Items`"),
+        (OTHER, "| `Data` | `Items` |", "| `Data` | `Items` `More` |"),
+        (OTHER, "| `Data` | `Items` |", "| `Data` | `` |"),
+        (OTHER, "| `Data` | `Items` |", "| `Data` | `1Items` |"),
+        (OTHER, "| `ItemsSource` |", "\n| `ItemsSource` |"),
+        (OTHER, "| `ItemsSource` |", "bad row\n| `ItemsSource` |"),
+        (
+            EXCEPTIONS,
+            "| Type | Name | Reason |\n|---|---|---|",
+            "| Type | Name | Reason |\n|---|---|---|\n| `Entry` | `Value` | |",
+        ),
+        (PREFIXES, "| `Focus` | every control |", "| `Focus` | all |"),
+    ] {
+        let edited = page.replacen(from, to, 1);
+        let message = Spec::read(&edited).unwrap_err();
+        assert!(message.starts_with(&format!("{table}, line ")), "{message}");
+    }
+}
+
+#[test]
+fn only_exceptions_can_be_empty() {
+    let page = page().replace("\r\n", "\n");
+    Spec::read(&page).unwrap();
+    for &(heading, columns) in SECTIONS {
+        if heading == EXCEPTIONS || columns.is_empty() {
+            continue;
+        }
+        let table = page.split_once(columns).unwrap().1;
+        let rows = table
+            .trim_start()
+            .split_once('\n')
+            .unwrap()
+            .1
+            .split_once("\n\n")
+            .unwrap()
+            .0;
+        let edited = page.replacen(rows, "", 1);
+        let message = Spec::read(&edited).unwrap_err();
+        assert!(
+            message.starts_with(heading) && message.ends_with("empty table"),
+            "{message}"
+        );
+    }
+}
