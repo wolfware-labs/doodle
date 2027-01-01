@@ -47,10 +47,21 @@ fn readme_shows_the_files_the_fixture_compiles() {
     let manifest = format!("\n{}", read("fixtures/xaml/Cargo.toml"));
     let start = manifest.find("\n[dependencies]\n").unwrap() + 1;
     let build = read("fixtures/xaml/build.rs");
+    let main = read("fixtures/xaml/src/main.rs");
+    let module = &main[main.find("mod probes {\n").unwrap()..];
+    let module = &module[..module.find("\n}\n").unwrap() + 3];
 
-    for (language, source) in [("toml", &manifest[start..]), ("rust", build.as_str())] {
+    for (language, source) in [
+        ("toml", &manifest[start..]),
+        ("rust", &build),
+        ("rust", module),
+    ] {
         let block = format!("\n```{language}\n{source}```\n");
         assert!(readme.contains(&block), "README.md must contain {block}");
+    }
+    for code in ["let view = probes::build(&mut tree);", "view.lamp"] {
+        assert!(main.contains(code), "main.rs must contain {code}");
+        assert!(readme.contains(code), "README.md must contain {code}");
     }
 }
 

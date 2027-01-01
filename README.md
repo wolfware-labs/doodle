@@ -51,6 +51,16 @@ fn main() {
 }
 ```
 
+The build script turns each view into a Rust file under `$OUT_DIR/views`. The file keeps the view's path in the crate, with `.rs` in place of `.xaml`. Include it in the app. For `src/views/probes.xaml`:
+
+```rust
+mod probes {
+    include!(concat!(env!("OUT_DIR"), "/views/src/views/probes.rs"));
+}
+```
+
+Create the view with `let view = probes::build(&mut tree);`. Here `tree` is an `artic::UiTree`, for example one made with `UiTree::new()`. Each `x:Name` becomes a field in snake case, so `x:Name="lamp"` gives `view.lamp`. See the [fixture app's code](fixtures/xaml/src/main.rs) for the whole program.
+
 The [sample view](fixtures/xaml/src/views/probes.xaml) uses two test controls. Run `cargo test --locked -p doodle-ui --test xaml -- --ignored` from the repository root. The test stages the app and both controls in a temporary workspace and checks that the view builds both children.
 
 ## Support
