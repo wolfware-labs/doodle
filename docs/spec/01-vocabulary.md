@@ -132,25 +132,25 @@ A `Sparkline` uses `Kind` to select `Line`, `Area` or `Bars`. In Rust, supply th
 
 Artic plans some controls that overlap with Doodle's, such as `Slider`, `ComboBox` and `TabControl`. Doodle still builds its own, for three reasons:
 
-- Doodle cannot extend an Artic control. [Artic has no control class hierarchy](https://github.com/wolfware-labs/artic/blob/65a8d305d939a0a989f3202c25be31656faa60f3/docs/spec/technical_spec.md#element-traits-and-composition), and a style matches one exact type.
+- Doodle cannot extend an Artic control. [Artic has no control class hierarchy](https://github.com/wolfware-labs/artic/blob/65a8d305d939a0a989f3202c25be31656faa60f3/docs/spec/technical_spec.md#element-traits-and-composition), and a type name in a style selector matches only that exact type.
 - A wrapper would show two sets of names, such as Artic's `SelectedItem` beside Doodle's `Selected`.
 - Artic gives a control from another crate the same access as its own.
 
-Doodle decides the names, look and behavior of these controls and builds them on parts from Artic. Two of these parts, `TextBox` and `ScrollViewer`, are whole controls that Doodle places inside its own. No Doodle control waits for the Artic control it overlaps with. For example, Doodle's `Slider` needs focus and pointer capture from Artic, but not Artic's `Slider`.
+Doodle decides the names, look and behavior of these controls and builds them on parts from Artic. Two of these parts, `TextBox` and `ScrollViewer`, are whole controls that Doodle places inside its own. From a third, `ItemsControl`, it takes only the rule for how `Items` accepts a list. No Doodle control waits for the Artic control it overlaps with. For example, Doodle's `Slider` needs focus and pointer capture from Artic, but not Artic's `Slider`.
 
 The table names the main Artic parts behind each control. It is not a full list: the parts that Doodle's controls share need more. Each link leads to the Artic issue that adds the part.
 
 | Control | Main Artic parts |
 |---|---|
 | `Slider` | [focus](https://github.com/wolfware-labs/artic/issues/78), [pointer capture](https://github.com/wolfware-labs/artic/issues/77) |
-| `ComboBox` | [popup](https://github.com/wolfware-labs/artic/issues/134), [`TextBox`](https://github.com/wolfware-labs/artic/issues/89), [observable list](https://github.com/wolfware-labs/artic/issues/123), [item source](https://github.com/wolfware-labs/artic/issues/124) |
+| `ComboBox` | [popup](https://github.com/wolfware-labs/artic/issues/134), [`TextBox`](https://github.com/wolfware-labs/artic/issues/89), [observable list](https://github.com/wolfware-labs/artic/issues/123), [`ItemsControl` list rule](https://github.com/wolfware-labs/artic/issues/124) |
 | `Tabs` | [content](https://github.com/wolfware-labs/artic/issues/86), [popup](https://github.com/wolfware-labs/artic/issues/134), [pointer capture](https://github.com/wolfware-labs/artic/issues/77) |
 | `TreeView` | [`ScrollViewer`](https://github.com/wolfware-labs/artic/issues/92), [item templates](https://github.com/wolfware-labs/artic/issues/125) |
 | `Splitter` | [pointer capture](https://github.com/wolfware-labs/artic/issues/77) |
 | `MenuBar`, `ContextMenu` | [popup](https://github.com/wolfware-labs/artic/issues/134), [commands](https://github.com/wolfware-labs/artic/issues/97), [key gestures](https://github.com/wolfware-labs/artic/issues/99) |
 | `Popover` | [popup](https://github.com/wolfware-labs/artic/issues/134), [content](https://github.com/wolfware-labs/artic/issues/86) |
 
-Both libraries have a `Slider` and a `ComboBox`. In a view, the `d:` prefix selects Doodle's. In Rust, import the type from `artic` or from `doodle`.
+Both libraries plan some types with the same name, such as `Slider`, `ComboBox` and `TreeView`. In a view, the `d:` prefix selects Doodle's. In Rust, import the type from `artic` or from `doodle`.
 
 ## Properties
 
