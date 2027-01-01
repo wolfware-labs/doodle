@@ -22,7 +22,7 @@ const DEV: &str = "A numbered crate may use a dev crate only as a dev-dependency
 const TEST: &str = "Every dependency on `doodle-test` must be a dev-dependency.";
 const TEST_DEPS: &str = "`doodle-test` cannot depend on `doodle-controls` or `doodle-ui`.";
 const ENGINE: &str = "`doodle-engine` cannot depend on Artic, directly or indirectly, even in tests. It cannot use `doodle-test`.";
-const THEME: &str = "`doodle-theme` and `doodle-controls` cannot depend on each other.";
+const THEME: &str = "`doodle-controls` may depend on `doodle-theme` only as a dev-dependency.";
 const ADAPTERS: &str =
     "Only the gallery and dev-dependencies may use `artic-launch`, `artic-winit` or `artic-vello`.";
 
@@ -239,7 +239,7 @@ fn direct_rule(
     target: Option<Layer>,
 ) -> Option<&'static str> {
     match (from, to) {
-        ("doodle-theme", "doodle-controls") | ("doodle-controls", "doodle-theme") => Some(THEME),
+        ("doodle-controls", "doodle-theme") if !dev => Some(THEME),
         ("doodle-test", "doodle-controls" | "doodle-ui") => Some(TEST_DEPS),
         (_, "doodle-test") if !dev => Some(TEST),
         (_, "artic-launch" | "artic-winit" | "artic-vello") if from != "doodle-gallery" && !dev => {
@@ -342,8 +342,8 @@ fn document() -> String {
 | 0 | `doodle-engine` | Logic | Artic |
 | 1 | `doodle-core` | Shared names | |
 | 2 | `doodle-theme` | Palettes | |
-| 2 | `doodle-controls` | Controls | |
-| 3 | `doodle-ui` (library name `doodle`) | Exports | |
+| 3 | `doodle-controls` | Controls | |
+| 4 | `doodle-ui` (library name `doodle`) | Exports | |
 | dev | `doodle-test` (unpublished) | Helpers | |
 | dev | `doodle-gallery` | App | |
 
@@ -428,7 +428,7 @@ forbidden!(
     theme_controls,
     "theme-controls",
     "doodle-theme -normal-> doodle-controls",
-    THEME
+    DOWN
 );
 forbidden!(
     controls_theme,
@@ -540,21 +540,31 @@ fn self_build() {
 }
 
 #[test]
-fn theme_and_controls_dev() {
-    for (from, to, path) in [
-        (2, "p3", "doodle-theme -dev-> doodle-controls"),
-        (3, "p2", "doodle-controls -dev-> doodle-theme"),
+fn only_control_tests_may_use_the_theme() {
+    let mut failures = Vec::new();
+    for (from, to, kind, rule) in [
+        (3, 2, "dev", None),
+        (3, 2, "build", Some(THEME)),
+        (2, 3, "dev", Some(DOWN)),
+        (2, 3, "build", Some(DOWN)),
     ] {
         let mut graph = valid();
-        let deps = graph["resolve"]["nodes"][from]["deps"]
+        let name = |index: usize| graph["packages"][index]["name"].as_str().unwrap();
+        let edge = format!("{} -{kind}-> {}", name(from), name(to));
+        graph["resolve"]["nodes"][from]["deps"]
             .as_array_mut()
-            .unwrap();
-        deps.push(json!({"pkg":to,"dep_kinds":[{"kind":"dev"}]}));
-        assert_eq!(
-            check(&document(), &graph),
-            Err(format!("{path}\n  rule: {THEME}\n  table: {DOC}"))
-        );
+            .unwrap()
+            .push(json!({"pkg":format!("p{to}"),"dep_kinds":[{"kind":kind}]}));
+        let expected = match rule {
+            Some(rule) => Err(format!("{edge}\n  rule: {rule}\n  table: {DOC}")),
+            None => Ok(()),
+        };
+        let result = check(&document(), &graph);
+        if result != expected {
+            failures.push((edge, result));
+        }
     }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]

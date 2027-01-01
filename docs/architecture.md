@@ -7,8 +7,8 @@ This is the planned layout. The table says what each crate will hold, and some o
 | 0 | `doodle-engine` | Logic with no user interface: scales, geometry, series, rows, masks, dates, colors | Artic, pixels, files, the clock |
 | 1 | `doodle-core` | The [shared vocabulary](spec/01-vocabulary.md): property groups, density, theme-key declarations, control information | Any one control, any palette or look but the defaults |
 | 2 | `doodle-theme` | The other palettes and looks, and the types that choose them | Any one control |
-| 2 | `doodle-controls` | The controls, one module per category | The palettes |
-| 3 | `doodle-ui` (library name `doodle`) | Re-exports and the XAML address. No logic | |
+| 3 | `doodle-controls` | The controls, one module per category | The palettes and looks in `doodle-theme`, except in its own tests |
+| 4 | `doodle-ui` (library name `doodle`) | Re-exports and the XAML address. No logic | |
 | dev | `doodle-test` (unpublished) | Test tools that any control crate can use | |
 
 Daylight will be the default palette and Modern will be the default look. Both will live in `doodle-core`, so controls have defaults even when an app links no other palettes or looks.
@@ -21,7 +21,7 @@ Daylight will be the default palette and Modern will be the default look. Both w
 - Every dependency on `doodle-test` must be a dev-dependency.
 - `doodle-test` cannot depend on `doodle-controls` or `doodle-ui`.
 - `doodle-engine` cannot depend on Artic, directly or indirectly, even in tests. It cannot use `doodle-test`.
-- `doodle-theme` and `doodle-controls` cannot depend on each other.
+- `doodle-controls` may depend on `doodle-theme` only as a dev-dependency.
 - Only the gallery and dev-dependencies may use `artic-launch`, `artic-winit` or `artic-vello`.
 
 ## Changing crates and dependencies
