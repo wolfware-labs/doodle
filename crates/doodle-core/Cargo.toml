@@ -20,6 +20,11 @@ artic-layout.workspace = true
 artic-platform.workspace = true
 artic-render.workspace = true
 artic-test.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "groups"
+harness = false
 
 [lints]
 workspace = true

@@ -639,6 +639,7 @@ dependencies = [
  "artic-registry",
  "artic-render",
  "artic-test",
+ "criterion",
 ]
 
 [[package]]
