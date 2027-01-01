@@ -1,7 +1,8 @@
-"""Move the workspace's Artic pin or check its members in layer order."""
+"""Move the workspace's Artic pin or check its members in dependency order."""
 
 import argparse
 import copy
+from graphlib import TopologicalSorter
 import json
 import os
 from pathlib import Path
@@ -209,25 +210,31 @@ def prepare(revision):
         print(f"Shared package: {change}")
 
 
-def ordered_members(names):
-    lines = Path("docs/architecture.md").read_text(encoding="utf-8").splitlines()
-    headers = [i for i, line in enumerate(lines) if re.match(r"^\|\s*Layer\s*\|\s*Crate\s*\|", line)]
-    if len(headers) != 1:
-        raise ValueError("expected one architecture layer table")
-    layers = {}
-    for line in lines[headers[0] + 2:]:
-        if not line.startswith("|"):
-            break
-        match = re.match(r"^\|\s*(dev|[0-9]+)\s*\|\s*`([a-zA-Z0-9_-]+)`", line)
-        if not match:
-            raise ValueError("unknown layer or crate in the architecture table")
-        layer, name = match.groups()
-        if name in layers:
-            raise ValueError(f"duplicate layer for {name}")
-        layers[name] = (layer == "dev", 0 if layer == "dev" else int(layer), name)
-    if set(layers) != set(names) or len(layers) != len(names) or not layers:
-        raise ValueError("architecture layers do not match workspace members")
-    return sorted(layers, key=layers.get)
+def ordered_members(graph, names):
+    members = set(graph["workspace_members"])
+    needs = {key: set() for key in members}
+    dev = []
+    for node in graph["resolve"]["nodes"]:
+        if node["id"] not in members:
+            continue
+        for dep in node["deps"]:
+            if dep["pkg"] not in members:
+                continue
+            if any(kind["kind"] != "dev" for kind in dep["dep_kinds"]):
+                needs[node["id"]].add(dep["pkg"])
+            else:
+                dev.append((node["id"], dep["pkg"]))
+    for user, used in sorted(dev, key=lambda edge: (names[edge[0]], names[edge[1]])):
+        if user not in reachable(needs, [used]):
+            needs[user].add(used)
+    sorter = TopologicalSorter(needs)
+    sorter.prepare()
+    order = []
+    while sorter.is_active():
+        ready = sorted(sorter.get_ready(), key=names.get)
+        order.extend(ready)
+        sorter.done(*ready)
+    return [names[key] for key in order]
 
 
 def build_failure(build, packages, members):
@@ -254,7 +261,7 @@ def check():
     graph = metadata("--locked")
     packages = {p["id"]: p["name"] for p in graph["packages"]}
     members = graph["workspace_members"]
-    order = ordered_members([packages[p] for p in members])
+    order = ordered_members(graph, packages)
     for name in order:
         build = cargo("build", "--locked", "-p", name, "--all-targets", "--message-format=json")
         if build.returncode:

@@ -22,7 +22,7 @@ CREDENTIALS = (
     "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
     "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_RUNTIME_TOKEN",
 )
-MEMBERS = {"doodle-theme": 2, "doodle-controls": 2, "doodle-core": 1, "doodle-test": "dev"}
+MEMBERS = ("doodle-controls", "doodle-core", "doodle-test", "doodle-theme")
 
 
 def manifest(revision, version):
@@ -50,17 +50,12 @@ class PinTests(unittest.TestCase):
                                      CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="1"))
         for name in MEMBERS:
             self.package(Path("crates") / name)
+            if name != "doodle-core":
+                self.append(name, '[dependencies]\ndoodle-core = { path = "../doodle-core" }\n')
         self.toml = Path("Cargo.toml")
         self.toml.write_text(manifest(OLD, "0.1.0"), encoding="utf-8")
         self.lock = Path("Cargo.lock")
         self.lock.write_text(self.lock_text(OLD, "0.1.0"), encoding="utf-8")
-        self.layers = Path("docs/architecture.md")
-        self.layers.parent.mkdir()
-        rows = "".join(f"| {layer} | `{name}` | Test | |\n" for name, layer in MEMBERS.items())
-        self.layers.write_text(
-            "| Layer | Crate | Holds | Must not know |\n|---|---|---|---|\n" + rows,
-            encoding="utf-8",
-        )
         self.history = {OLD: "ahead", NEW: "identical"}
         self.problem = None
         self.locked = []
@@ -250,48 +245,42 @@ class PinTests(unittest.TestCase):
         self.assertEqual(result.returncode, code, result.stderr)
         return result.stdout + result.stderr
 
-    def break_crates(self, *names):
+    def append(self, name, text):
+        with Path(f"crates/{name}/Cargo.toml").open("a", encoding="utf-8") as file:
+            file.write(text)
+
+    def fail_tests(self, *names):
         for name in names:
-            Path(f"crates/{name}/src/lib.rs").write_text(f'compile_error!("broken {name}");', encoding="utf-8")
+            Path(f"crates/{name}/src/lib.rs").write_text(f'#[test] fn fails() {{ panic!("broken {name}"); }}', encoding="utf-8")
 
-    def test_dev_layer_comes_last(self):
-        self.break_crates("doodle-test", "doodle-theme")
-        self.assertIn("build failed in crate doodle-theme", self.check())
-
-    def test_layers_sort_as_numbers(self):
-        table = self.layers.read_text(encoding="utf-8").replace("| 2 | `doodle-controls`", "| 10 | `doodle-controls`")
-        self.layers.write_text(table, encoding="utf-8")
-        self.break_crates("doodle-controls", "doodle-theme")
-        self.assertIn("build failed in crate doodle-theme", self.check())
-
-    def test_each_member_needs_exactly_one_row(self):
-        table = self.layers.read_text(encoding="utf-8")
-        row = next(line for line in table.splitlines(keepends=True) if "`doodle-core`" in line)
-        for replacement, reason in [("", "do not match"), (row * 2, "duplicate layer")]:
-            with self.subTest(reason=reason):
-                self.layers.write_text(table.replace(row, replacement), encoding="utf-8")
-                self.assertIn(reason, self.check(2))
-
-    def test_lowest_layer_then_name_wins(self):
-        self.break_crates("doodle-theme", "doodle-controls", "doodle-core")
+    def test_dependencies_come_first_then_names(self):
+        self.fail_tests("doodle-theme", "doodle-controls", "doodle-core")
         error = self.check()
-        self.assertIn("build failed in crate doodle-core", error)
+        self.assertIn("test failed in crate doodle-core", error)
         self.assertIn("broken doodle-core", error)
         self.assertNotIn("broken doodle-controls", error)
         Path("crates/doodle-core/src/lib.rs").write_text("", encoding="utf-8")
-        self.assertIn("build failed in crate doodle-controls", self.check())
+        self.assertIn("test failed in crate doodle-controls", self.check())
+
+    def test_dev_dependency_comes_before_its_user(self):
+        self.append("doodle-controls", '[dev-dependencies]\ndoodle-theme = { path = "../doodle-theme" }\n')
+        self.fail_tests("doodle-controls", "doodle-theme")
+        self.assertIn("test failed in crate doodle-theme", self.check())
+
+    def test_dev_dependency_that_closes_a_cycle_is_not_counted(self):
+        self.append("doodle-core", '[dev-dependencies]\ndoodle-test = { path = "../doodle-test" }\n')
+        self.fail_tests("doodle-core", "doodle-test")
+        self.assertIn("test failed in crate doodle-core", self.check())
 
     def test_broken_dev_dependency_names_its_own_workspace_crate(self):
-        with Path("crates/doodle-controls/Cargo.toml").open("a", encoding="utf-8") as file:
-            file.write('[dev-dependencies]\ndoodle-test = { path = "../doodle-test" }\n')
+        self.append("doodle-core", '[dev-dependencies]\ndoodle-test = { path = "../doodle-test" }\n')
         Path("crates/doodle-test/src/lib.rs").write_text('compile_error!("dev failed");', encoding="utf-8")
         self.assertIn("build failed in crate doodle-test", self.check())
 
     def outside_dependency(self):
         outside = Path("../outside")
         self.package(outside)
-        with Path("crates/doodle-core/Cargo.toml").open("a", encoding="utf-8") as file:
-            file.write('[dependencies]\noutside = { path = "../../../outside" }\n')
+        self.append("doodle-core", '[dependencies]\noutside = { path = "../../../outside" }\n')
         return outside
 
     def test_external_failure_names_the_dependency_without_a_workspace_crate(self):
@@ -376,11 +365,6 @@ fn image() {
         self.assertIn("different image", error)
         self.assertEqual(golden.read_bytes(), b"expected")
 
-    def test_only_the_layer_table_can_assign_members(self):
-        table = self.layers.read_text(encoding="utf-8")
-        self.layers.write_text(table.replace("| Layer | Crate |", "| Rank | Name |"), encoding="utf-8")
-        self.assertIn("layer", self.check(2))
-
     def test_diagnostic_preserves_terminal_text_and_limits_bytes(self):
         diagnostic = runpy.run_path(str(SCRIPT))["diagnostic"]
         self.assertEqual(diagnostic("a\x1b[31m `b` **c** @d x::y\r\n\tf\u202e\n"), "a[31m `b` **c** @d x::y\n    f")
@@ -398,11 +382,6 @@ fn image() {
         error = self.invoke(interrupt, 2, "check")
         self.assertIn("cannot start test runner", error)
         self.assertNotIn("test failed in crate", error)
-
-    def test_unknown_layer_stops_before_build(self):
-        table = self.layers.read_text(encoding="utf-8")
-        self.layers.write_text(table.replace("| dev |", "| unknown |"), encoding="utf-8")
-        self.assertIn("layer", self.check(2))
 
     def test_all_members_pass(self):
         self.assertIn("Checked 4", self.check(0))

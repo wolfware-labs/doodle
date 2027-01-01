@@ -104,7 +104,7 @@ To try a specific commit on Artic’s `main`, set `revision` to its full 40-char
 
 Review the diff before running `check`. All Artic entries must share the new revision and version. Packages that Artic uses can change with it, and `prepare` lists those that Doodle uses too. Check the lockfile for other changes.
 
-`check` builds and tests one crate at a time in [layer order](docs/architecture.md), then the dev crates. It requires a graphics driver and disables golden image updates. Fix the first failure and run it again. If an image differs, ask for review before changing the golden.
+`check` builds and tests one crate at a time, each after the workspace crates it depends on. It requires a graphics driver and disables golden image updates. Fix the first failure and run it again. If an image differs, ask for review before changing the golden.
 
 Run the [workspace checks](#checks) before opening the pull request.
 
