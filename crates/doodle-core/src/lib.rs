@@ -1,5 +1,12 @@
 //! The shared vocabulary of Doodle: property groups, density, theme keys and control information.
 
+mod groups;
+
+pub use groups::{
+    Density, DensityGroup, DensityGroupMethods, ScaleGroup, ScaleGroupMethods, ValueGroup,
+    ValueGroupMethods,
+};
+
 #[cfg(test)]
 mod tests {
     #[test]
