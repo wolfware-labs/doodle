@@ -39,6 +39,7 @@ proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 [workspace.lints.rust]
 unsafe_code = "deny"
 missing_debug_implementations = "warn"
+missing_docs = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

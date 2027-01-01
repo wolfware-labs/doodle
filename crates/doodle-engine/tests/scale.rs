@@ -1,3 +1,5 @@
+//! Checks scales, ticks, labels and outlines through the public API.
+
 use doodle_engine::scale::{Outside, Scale};
 
 mod scale {
