@@ -16,5 +16,9 @@ proptest.workspace = true
 name = "scale"
 harness = false
 
+[[bench]]
+name = "chart"
+harness = false
+
 [lints]
 workspace = true
