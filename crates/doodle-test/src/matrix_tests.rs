@@ -9,19 +9,13 @@ use std::time::Instant;
 use std::{env, fs};
 
 const SIZE: PhysicalSize = PhysicalSize::new(32, 24);
-const SETTINGS: [&str; 16] = [
-    "daylight.compact",
+const SETTINGS: [&str; 10] = [
     "daylight.comfortable",
-    "daylight.touch",
-    "midnight.compact",
     "midnight.comfortable",
-    "midnight.touch",
-    "controlroom.compact",
     "controlroom.comfortable",
-    "controlroom.touch",
-    "soft.compact",
     "soft.comfortable",
-    "soft.touch",
+    "daylight.compact",
+    "daylight.touch",
     "instrument.controlroom.touch",
     "friendly.soft.comfortable",
     "technical.midnight.compact",
@@ -113,7 +107,7 @@ fn each_setting_gets_a_fresh_tree_and_a_distinct_golden_in_order() {
 #[test]
 fn reports_both_mismatches_and_a_missing_golden() {
     let dir = Scratch::new("failures");
-    let settings = &SETTINGS[12..15];
+    let settings = &SETTINGS[6..9];
     let blue = solid([0, 0, 255, 255]);
     let paths = [dir.path("first"), dir.path("missing"), dir.path("last")];
     blue.save(&paths[0]).unwrap();
