@@ -24,6 +24,7 @@
 //! ```
 
 use crate::{Built, Capture, draw_frame, mount, settle};
+use artic_core::reactive::live_counts;
 use artic_core::time::Clock;
 use artic_core::tree::{NodeId, TreeKind, UiTree};
 use artic_element::ElementTypes;
@@ -56,7 +57,9 @@ use std::iter::once;
 /// values that cost about the same.
 ///
 /// `set` must reach the control only through the tree and the root it is given. `build` runs
-/// again for other benchmarks and replaces what it stores anywhere else.
+/// again for other benchmarks and replaces what it stores anywhere else. `set` must also free what
+/// it creates, because it runs thousands of times. Only signals, memos, effects and scopes are
+/// checked.
 ///
 /// Text stays in the shaping caches between iterations.
 ///
@@ -64,7 +67,8 @@ use std::iter::once;
 ///
 /// Panics before timing anything if the root is not a registered element, layout does not place
 /// it, layout places another number of elements than `elements`, the control draws nothing, there
-/// are fewer than two values, a step causes no work, or a value draws differently the second time.
+/// are fewer than two values, a step causes no work, a value draws differently the second time,
+/// or `set` leaves signals or effects behind.
 #[track_caller]
 pub fn control<N: Into<NodeId>, V, M: Measurement>(
     c: &mut Criterion<M>,
@@ -217,7 +221,8 @@ impl Mounted {
         self.check_changes(changes)
     }
 
-    /// Goes through the values twice. The second pass shows that a step works the same each time.
+    /// Goes through the values twice. The second pass shows that a step works the same each time
+    /// and leaves nothing behind that would make later steps slower.
     fn check_changes<V>(
         &mut self,
         changes: &mut Changes<'_, V, impl Fn(&mut UiTree, NodeId, &V)>,
@@ -231,6 +236,7 @@ impl Mounted {
         changes.apply(&mut self.built.tree, self.root);
         let mut last = self.frame(None);
         let mut drawn: Vec<Vec<SceneItem>> = Vec::with_capacity(count);
+        let mut alive = None;
         for _ in 0..2 {
             for step in 0..count {
                 let value = changes.next;
@@ -249,6 +255,10 @@ impl Mounted {
                     }
                 }
                 last = next;
+            }
+            let counts = live_counts();
+            if alive.replace(counts).is_some_and(|before| before != counts) {
+                return Err("setting the values leaves signals or effects behind".into());
             }
         }
         Ok(())

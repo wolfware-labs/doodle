@@ -419,6 +419,18 @@ fn rejects_a_change_that_adds_an_element_each_time() {
 }
 
 #[test]
+fn rejects_a_change_that_leaves_an_effect_behind() {
+    let leave = |tree: &mut UiTree, root, value: &u8| {
+        effect(|| {});
+        set_level(tree, root, value);
+    };
+    assert_eq!(
+        rejection(SIZE, 3, templated, &[1, 2], leave),
+        "probe: setting the values leaves signals or effects behind",
+    );
+}
+
+#[test]
 fn a_drawing_may_depend_on_the_value_before() {
     let before = Cell::new(0);
     time(templated, |tree, root, value| {
