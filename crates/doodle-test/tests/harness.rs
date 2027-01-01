@@ -1,3 +1,5 @@
+//! Checks accessibility trees and images of controls built outside the crate.
+
 #[path = "support/swatch.rs"]
 mod swatch;
 

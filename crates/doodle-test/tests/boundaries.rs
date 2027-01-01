@@ -22,7 +22,7 @@ const DEV: &str = "A numbered crate may use a dev crate only as a dev-dependency
 const TEST: &str = "Every dependency on `doodle-test` must be a dev-dependency.";
 const TEST_DEPS: &str = "`doodle-test` cannot depend on `doodle-controls` or `doodle-ui`.";
 const ENGINE: &str = "`doodle-engine` cannot depend on Artic, directly or indirectly, even in tests. It cannot use `doodle-test`.";
-const THEME: &str = "`doodle-theme` and `doodle-controls` cannot depend on each other.";
+const THEME: &str = "`doodle-controls` may depend on `doodle-theme` only as a dev-dependency.";
 const ADAPTERS: &str =
     "Only the gallery and dev-dependencies may use `artic-launch`, `artic-winit` or `artic-vello`.";
 
@@ -239,7 +239,7 @@ fn direct_rule(
     target: Option<Layer>,
 ) -> Option<&'static str> {
     match (from, to) {
-        ("doodle-theme", "doodle-controls") | ("doodle-controls", "doodle-theme") => Some(THEME),
+        ("doodle-controls", "doodle-theme") if !dev => Some(THEME),
         ("doodle-test", "doodle-controls" | "doodle-ui") => Some(TEST_DEPS),
         (_, "doodle-test") if !dev => Some(TEST),
         (_, "artic-launch" | "artic-winit" | "artic-vello") if from != "doodle-gallery" && !dev => {
@@ -342,8 +342,8 @@ fn document() -> String {
 | 0 | `doodle-engine` | Logic | Artic |
 | 1 | `doodle-core` | Shared names | |
 | 2 | `doodle-theme` | Palettes | |
-| 2 | `doodle-controls` | Controls | |
-| 3 | `doodle-ui` (library name `doodle`) | Exports | |
+| 3 | `doodle-controls` | Controls | |
+| 4 | `doodle-ui` (library name `doodle`) | Exports | |
 | dev | `doodle-test` (unpublished) | Helpers | |
 | dev | `doodle-gallery` | App | |
 
@@ -428,7 +428,7 @@ forbidden!(
     theme_controls,
     "theme-controls",
     "doodle-theme -normal-> doodle-controls",
-    THEME
+    DOWN
 );
 forbidden!(
     controls_theme,
@@ -539,21 +539,44 @@ fn self_build() {
     );
 }
 
+/// A graph of the crates in the layer table of `doc`, with one dependency.
+fn one_edge(doc: &str, from: &str, to: &str, kind: Option<&str>) -> Value {
+    let names: Vec<_> = layers(doc).unwrap().into_keys().collect();
+    let packages: Vec<_> = names
+        .iter()
+        .map(|name| json!({"id":name,"name":name}))
+        .collect();
+    let nodes: Vec<_> = names
+        .iter()
+        .map(|&name| {
+            let deps = if name == from {
+                json!([{"pkg":to,"dep_kinds":[{"kind":kind}]}])
+            } else {
+                json!([])
+            };
+            json!({"id":name,"deps":deps})
+        })
+        .collect();
+    json!({"packages":packages,"workspace_members":names,"resolve":{"nodes":nodes}})
+}
+
 #[test]
-fn theme_and_controls_dev() {
-    for (from, to, path) in [
-        (2, "p3", "doodle-theme -dev-> doodle-controls"),
-        (3, "p2", "doodle-controls -dev-> doodle-theme"),
-    ] {
-        let mut graph = valid();
-        let deps = graph["resolve"]["nodes"][from]["deps"]
-            .as_array_mut()
-            .unwrap();
-        deps.push(json!({"pkg":to,"dep_kinds":[{"kind":"dev"}]}));
-        assert_eq!(
-            check(&document(), &graph),
-            Err(format!("{path}\n  rule: {THEME}\n  table: {DOC}"))
-        );
+fn only_control_tests_may_use_the_theme() {
+    let doc = include_str!("../../../docs/architecture.md");
+    for (kind, name) in DEPENDENCY_KINDS {
+        let theme_rule = (name != "dev").then_some(THEME);
+        for (from, to, rule) in [
+            ("doodle-controls", "doodle-theme", theme_rule),
+            ("doodle-theme", "doodle-controls", Some(DOWN)),
+        ] {
+            let expected = match rule {
+                Some(rule) => Err(format!(
+                    "{from} -{name}-> {to}\n  rule: {rule}\n  table: {DOC}"
+                )),
+                None => Ok(()),
+            };
+            assert_eq!(check(doc, &one_edge(doc, from, to, kind)), expected);
+        }
     }
 }
 
