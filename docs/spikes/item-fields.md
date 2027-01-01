@@ -125,7 +125,7 @@ Row `i` holds `((i * 37) % 997) as f64 - 480.0`. Every seventeenth label startin
 
 One separate single-threaded release run on the same machine at load 122.8 counted allocation, zeroed allocation and reallocation calls through the system allocator after setup. Forcing an owned copy per row gave **94,117** calls, one per nonempty label. Both direct and borrowed reads gave **zero** calls on each table with the same count and checksum. Timing used a binary without the counter.
 
-## Building 50 item types
+## Rebuilding 50 item types
 
 On the same machine and release profile, one Cargo job rebuilt only the item crate three times per method. Each round started with a different method. Cargo reported every dependency fresh and the item crate rebuilt each time. Each binary read both fields of 50 distinct types, checked 50 labels and summed the numbers to 1,275.
 
@@ -137,4 +137,4 @@ On the same machine and release profile, one Cargo job rebuilt only the item cra
 
 These provisional times sum user and system CPU for Cargo and its children. The separate macro crate took **2.34 CPU seconds** in one provisional build at load 102.0 to 103.6 with syn 3.0.10, quote 1.0.47 and their dependencies already built.
 
-For these 50 types the derive added 0.285 CPU seconds over direct fields on the warm median. The manual table added 0.265, so most of that cost comes from having a table at all. The warm samples of the two overlapped. Each type has two fields, and the build leaves out the source reader that #49 adds for each item type. I would accept the cost for automatic column discovery and one place to declare each field. Keep the trait public for projections and wrappers.
+The table shows the cost after an edit to the item types. For these 50 types the derive added 0.285 CPU seconds over direct fields on the warm median. The manual table added 0.265, so most of that cost comes from having a table at all. The warm samples of the two overlapped. A clean build with the derive also compiles the macro crate once, the 2.34 CPU seconds above, and closures do not need it. It compiles syn and quote too when nothing else in the app uses them. The experiment did not time those two. Each type has two fields, and the build leaves out the source reader that #49 adds for each item type. I would accept both costs for automatic column discovery and one place to declare each field. Keep the trait public for projections and wrappers.
