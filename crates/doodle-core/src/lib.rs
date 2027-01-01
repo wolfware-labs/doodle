@@ -1,13 +1,21 @@
 //! The shared vocabulary of Doodle: property groups, density, theme keys and control information.
 
 mod groups;
+mod keys;
 mod vocabulary;
 
 pub use groups::{
     Density, DensityGroup, DensityGroupMethods, ScaleGroup, ScaleGroupMethods, ValueGroup,
     ValueGroupMethods,
 };
+pub use keys::{ColorKey, Semantic, color_keys};
 pub use vocabulary::{NameKind, OTHER_NAMES, PREFIXES, SHARED, SharedName};
+
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::keys::COLOR_KEYS;
+    pub use artic_registry::linkme;
+}
 
 #[cfg(test)]
 mod tests {
