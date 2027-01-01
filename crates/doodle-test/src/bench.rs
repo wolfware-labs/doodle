@@ -41,11 +41,14 @@ use std::iter::once;
 /// | Benchmark | What is timed |
 /// | --- | --- |
 /// | `<name>/build` | `build`, then the template pass |
-/// | `<name>/layout_cold` | The first measure and arrange |
+/// | `<name>/layout_cold` | The first measure and arrange of a new control |
 /// | `<name>/layout_again` | Marking every element as changed, then laying out again |
 /// | `<name>/draw` | Recording the whole scene |
 /// | `<name>/update` | Setting the next value, then one frame without a screen reader |
 /// | `<name>/update_accessible` | The same with a screen reader connected |
+///
+/// `build` also times adding each new property to a scope, as Artic does for a template. A frame is
+/// waiting tasks and effects, the template pass, layout and drawing. Dropping it is timed too.
 ///
 /// `elements` is how many elements layout places, the root and its template parts included.
 /// Collapsed elements do not count.
@@ -61,7 +64,8 @@ use std::iter::once;
 /// it creates, because it runs thousands of times. Only signals, memos, effects and scopes are
 /// checked.
 ///
-/// Text stays in the shaping caches between iterations.
+/// Fonts and shaping plans stay cached between iterations, in `layout_cold` too. The text itself is
+/// shaped again whenever it is measured.
 ///
 /// # Panics
 ///

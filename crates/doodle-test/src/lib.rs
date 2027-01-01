@@ -60,8 +60,8 @@ pub enum Matrix {
 ///
 /// Reports all settings that failed to prepare, render or match their golden.
 /// A panic during building or preparation counts as a failure of that setting.
-/// Fix that panic first. Tasks and effects belong to the thread and can run
-/// during the next setting, causing further failures.
+/// Fix that panic first. Tasks belong to the thread and can run during the next
+/// setting, causing further failures.
 ///
 /// # Panics
 ///
