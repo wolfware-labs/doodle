@@ -1,6 +1,6 @@
 # Doodle architecture
 
-This is the planned layout. The crates are empty today, and the table says what each one will hold. The gallery named in the dependency rules is also planned.
+This is the planned layout. The table says what each crate will hold, and some of it is not written yet. The gallery named in the dependency rules is also planned.
 
 | Layer | Crate | Holds | Must not know |
 |---|---|---|---|

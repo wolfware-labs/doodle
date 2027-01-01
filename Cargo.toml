@@ -19,7 +19,14 @@ repository = "https://github.com/wolfware-labs/doodle"
 
 [workspace.dependencies]
 serde_json = "1.0.157"
+accesskit = "0.25.2"
 artic-core = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
+artic-element = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
+artic-layout = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
+artic-platform = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
+artic-render = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
+artic-test = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
+artic-vello = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

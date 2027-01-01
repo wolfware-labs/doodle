@@ -1,7 +1,344 @@
 //! Test helpers for Doodle control crates.
+//!
+//! Keep accessibility assertions in a test that can run without a renderer.
+//! Pass the same builder to the image test so both checks see the same control.
+//!
+//! ```no_run
+//! use artic_core::tree::{NodeId, UiTree};
+//! use artic_render::{PhysicalSize, Renderer};
+//! use doodle_test::{Matrix, describe, looks};
+//!
+//! const SIZE: PhysicalSize = PhysicalSize::new(120, 40);
+//!
+//! fn check_label(build: fn(&mut UiTree) -> NodeId) {
+//!     let update = describe(SIZE, build);
+//!     assert!(update.nodes.iter().any(|(_, node)| node.label() == Some("Pressure")));
+//! }
+//!
+//! fn check_image(renderer: &mut impl Renderer, build: fn(&mut UiTree) -> NodeId)
+//!     -> Result<(), String>
+//! {
+//!     looks(renderer, "pressure", SIZE, Matrix::Full, build, |stem| {
+//!         artic_test::golden!(stem)
+//!     })
+//! }
+//! ```
+
+use accesskit::TreeUpdate;
+use artic_core::dispatcher::Dispatcher;
+use artic_core::error::Chain;
+use artic_core::reactive::flush_effects;
+use artic_core::tree::{NodeId, UiTree};
+use artic_element::{ElementTypes, TemplateLimits, apply_templates};
+use artic_platform::{
+    Accessibility, Axes, Clock, DisplayId, Frame, FrameServices, Pipeline, SurfaceInfo,
+};
+use artic_render::{PhysicalSize, Renderer, SurfaceId};
+use artic_test::golden::{self, Golden, GoldenError};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+/// Which visual settings to compare for a control.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Matrix {
+    /// All supported settings. Currently only the unnamed default is available.
+    Full,
+    /// The default setting alone, for cases independent of visual settings.
+    One,
+}
+
+/// Builds and draws a fresh tree for each setting and checks its image.
+///
+/// Pass `|stem| artic_test::golden!(stem)` to keep images in the calling crate.
+/// Choose a unique image name per test in the crate so a passing test cannot
+/// remove another test's failure images.
+/// A zero width or height still exercises layout without drawing any pixels.
+///
+/// # Errors
+///
+/// Reports all settings that failed to prepare, render or match their golden.
+/// A panic during building or preparation counts as a failure of that setting.
+/// Fix that panic first. Tasks and effects belong to the thread and can run
+/// during the next setting, causing further failures.
+///
+/// # Panics
+///
+/// A panic while drawing ends the run.
+pub fn looks<N: Into<NodeId>>(
+    renderer: &mut impl Renderer,
+    name: &str,
+    size: PhysicalSize,
+    matrix: Matrix,
+    build: impl Fn(&mut UiTree) -> N,
+    at: impl Fn(&str) -> Golden,
+) -> Result<(), String> {
+    let settings = match matrix {
+        Matrix::Full | Matrix::One => &[""],
+    };
+    run_settings(renderer, name, size, settings, build, at)
+}
+
+fn run_settings<N: Into<NodeId>>(
+    renderer: &mut impl Renderer,
+    name: &str,
+    size: PhysicalSize,
+    settings: &[&str],
+    build: impl Fn(&mut UiTree) -> N,
+    at: impl Fn(&str) -> Golden,
+) -> Result<(), String> {
+    let mut missing = 0;
+    let mut check = |stem: &str| {
+        // Each setting gets a fresh tree, text engine and pipeline. Drawing shares the renderer.
+        let (frame, _) =
+            catch_unwind(AssertUnwindSafe(|| prepare(size, &build))).map_err(|panic| {
+                let message = panic
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("no message");
+                format!("preparation panicked: {message}")
+            })??;
+        if size.width == 0 || size.height == 0 {
+            return Ok(());
+        }
+        let image = golden::render(renderer, frame.scene(), size, 1.0)
+            .map_err(|error| Chain(&error).to_string())?;
+        at(stem).check(&image).map_err(|error| match error {
+            GoldenError::Missing { golden } => {
+                missing += 1;
+                format!("no golden at {}", golden.display())
+            }
+            _ => Chain(&error).to_string(),
+        })
+    };
+
+    let mut failures = Vec::new();
+    for setting in settings {
+        let stem = if setting.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{name}.{setting}")
+        };
+        if let Err(error) = check(&stem) {
+            failures.push(format!("{stem}: {error}"));
+        }
+    }
+    if failures.is_empty() {
+        return Ok(());
+    }
+    if missing == failures.len() {
+        let thread = std::thread::current();
+        let test = thread.name().unwrap_or("<test-name>");
+        // Cargo sets this to the package of the running test.
+        let package = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "<package>".into());
+        failures.push(format!(
+            "To record, run the command below. If another test target of the package has a test with this name, add --test <target> or --lib after the package.\n\
+             ARTIC_UPDATE_GOLDENS=1 cargo test --locked -p {package} -- {test} --exact"
+        ));
+    } else if missing > 0 {
+        failures.push("Resolve the other failures before recording missing images. Recording rewrites every image in this test.".into());
+    }
+    Err(failures.join("\n"))
+}
+
+/// Builds and lays out a control and returns its complete accessibility tree.
+/// The builder can return a typed handle or a node ID. No GPU is required.
+///
+/// # Panics
+///
+/// Panics if the root is not a registered element or the first update omits it.
+#[track_caller]
+pub fn describe<N: Into<NodeId>>(
+    size: PhysicalSize,
+    build: impl FnOnce(&mut UiTree) -> N,
+) -> TreeUpdate {
+    match prepare(size, build) {
+        Ok((_, update)) => update,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn mount<N: Into<NodeId>>(
+    build: impl FnOnce(&mut UiTree) -> N,
+) -> Result<(UiTree, ElementTypes, NodeId), String> {
+    let mut tree = UiTree::new();
+    let root = build(&mut tree).into();
+    let types = ElementTypes::from_link_time();
+    if tree
+        .get(root)
+        .and_then(|object| types.element(object))
+        .is_none()
+    {
+        return Err(format!(
+            "root {root:?} is not a registered element in this tree"
+        ));
+    }
+    // Artic's runner drains pending work on both sides of the template pass.
+    drain();
+    apply_templates(&mut tree, &types, root, TemplateLimits::default());
+    drain();
+    Ok((tree, types, root))
+}
+
+fn drain() {
+    loop {
+        Dispatcher::run_pending();
+        flush_effects();
+        if Dispatcher::is_idle() {
+            break;
+        }
+    }
+}
+
+fn prepare<N: Into<NodeId>>(
+    size: PhysicalSize,
+    build: impl FnOnce(&mut UiTree) -> N,
+) -> Result<(Frame, TreeUpdate), String> {
+    let (mut tree, types, root) = mount(build)?;
+    let info = SurfaceInfo {
+        size,
+        scale: 1.0,
+        display: DisplayId::new(1),
+        refresh_rate: None,
+    };
+    let mut text = artic_test::text::engine();
+    let clock = Clock::frozen();
+    let mut capture = Capture(None);
+    let mut services = FrameServices::new(&types, &mut text, &clock);
+    services.accessibility = Some(&mut capture);
+    let frame = Pipeline::new().prepare(
+        &mut tree,
+        root,
+        SurfaceId::new(1),
+        &info,
+        &mut services,
+        Axes::NONE,
+    );
+    Ok((frame, capture.finish(root)?))
+}
+
+struct Capture(Option<TreeUpdate>);
+
+impl Accessibility for Capture {
+    fn is_active(&self, _surface: SurfaceId) -> bool {
+        true
+    }
+
+    fn update(&mut self, _surface: SurfaceId, update: TreeUpdate) {
+        self.0 = Some(update);
+    }
+}
+
+impl Capture {
+    fn finish(self, root: NodeId) -> Result<TreeUpdate, String> {
+        let id = accesskit::NodeId(root.to_bits());
+        self.0
+            .filter(|update| {
+                update.tree.as_ref().is_some_and(|tree| tree.root == id)
+                    && update.nodes.iter().any(|(sent, _)| *sent == id)
+            })
+            .ok_or_else(|| format!("missing full accessibility update for root {root:?}"))
+    }
+}
+
+#[cfg(test)]
+mod matrix_tests;
+
+#[cfg(test)]
+#[path = "../tests/support/swatch.rs"]
+mod swatch;
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::swatch::Swatch;
+    use artic_core::Object;
+    use artic_core::property::PropertyVisitor;
+    use artic_render::testing::FirstColor;
+    use artic_test::golden::{Image, render};
+
+    #[test]
+    fn prepare_arranges_and_paints_the_swatch() {
+        let size = PhysicalSize::new(3, 2);
+        let (frame, update) = prepare(size, Swatch::with_children).unwrap();
+        let image = render(&mut FirstColor, frame.scene(), size, 1.0).unwrap();
+        assert_eq!(image, Image::new(3, 2, vec![[255, 0, 0, 255]; 6]));
+        assert_eq!(update.nodes.len(), 3);
+        assert_eq!(
+            update
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == update.focus)
+                .unwrap()
+                .1
+                .bounds(),
+            Some(accesskit::Rect::new(0.0, 0.0, 3.0, 2.0)),
+        );
+    }
+
+    #[derive(Debug)]
+    struct Unregistered;
+
+    impl Object for Unregistered {
+        fn visit_properties(&self, _visitor: &mut PropertyVisitor<'_>) {}
+    }
+
+    #[test]
+    fn rejects_an_unregistered_root() {
+        let error = prepare(PhysicalSize::new(1, 1), |tree| {
+            tree.alloc_typed(Unregistered)
+        })
+        .unwrap_err();
+        assert!(error.contains("registered"), "{error}");
+    }
+
+    #[test]
+    #[should_panic(expected = "is not a registered element in this tree")]
+    fn describe_panics_on_an_unregistered_root() {
+        describe(PhysicalSize::new(1, 1), |tree| {
+            tree.alloc_typed(Unregistered)
+        });
+    }
+
+    #[test]
+    fn looks_names_each_setting_that_cannot_be_prepared() {
+        let error = run_settings(
+            &mut FirstColor,
+            "bad",
+            PhysicalSize::new(1, 1),
+            &["one", "two"],
+            |tree| tree.alloc_typed(Unregistered),
+            |_| panic!("an unregistered root cannot produce an image"),
+        )
+        .unwrap_err();
+        assert!(error.contains("bad.one: root"), "{error}");
+        assert!(error.contains("bad.two: root"), "{error}");
+    }
+
+    #[test]
+    fn requires_a_full_update_with_the_built_root() {
+        let mut tree = UiTree::new();
+        let root = Swatch::build(&mut tree).id();
+        let id = accesskit::NodeId(root.to_bits());
+        let mut update = TreeUpdate {
+            nodes: Vec::new(),
+            tree: Some(accesskit::TreeInfo::new(id)),
+            tree_id: accesskit::TreeId::ROOT,
+            focus: id,
+        };
+        assert!(Capture(None).finish(root).is_err());
+        assert!(Capture(Some(update.clone())).finish(root).is_err());
+        update
+            .nodes
+            .push((id, accesskit::Node::new(accesskit::Role::Group)));
+        let other = Swatch::build(&mut tree).id();
+        assert!(Capture(Some(update.clone())).finish(other).is_err());
+        update.tree = Some(accesskit::TreeInfo::new(accesskit::NodeId(other.to_bits())));
+        assert!(Capture(Some(update.clone())).finish(root).is_err());
+        update.tree = None;
+        assert!(Capture(Some(update)).finish(root).is_err());
+    }
+
     #[test]
     fn crate_names() {
         assert_eq!(env!("CARGO_PKG_NAME"), "doodle-test");

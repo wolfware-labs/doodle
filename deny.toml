@@ -16,6 +16,10 @@ allow = [
 confidence-threshold = 0.9
 unused-allowed-license = "allow"
 
+exceptions = [
+    { crate = "artic-test-fonts", allow = ["OFL-1.1"] },
+]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
