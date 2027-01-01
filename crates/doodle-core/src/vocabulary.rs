@@ -107,3 +107,82 @@ pub static PREFIXES: &[(&str, Option<&str>)] = &[
     ("State", None),
     ("Toast", Some("ToastHost")),
 ];
+
+/// The longest prefix allowed for this control that an uppercase letter follows.
+///
+/// Pass the control's type name as `owner`. A key equal to any allowed prefix
+/// is incomplete, even when a shorter prefix would fit.
+///
+/// ```
+/// use doodle_core::key_prefix;
+///
+/// assert_eq!(key_prefix("MenuBar", "MenuBar"), None);
+/// assert_eq!(key_prefix("MenuBar", "MenuBarFill"), Some("MenuBar"));
+/// assert_eq!(key_prefix("MenuBar", "MenuBarrier"), Some("Menu"));
+/// ```
+pub fn key_prefix<'a>(owner: &str, key: &'a str) -> Option<&'a str> {
+    let families = PREFIXES
+        .iter()
+        .filter_map(|&(prefix, member)| member.is_none_or(|name| name == owner).then_some(prefix));
+    let mut longest: Option<&str> = None;
+    for prefix in std::iter::once(owner).chain(families) {
+        let Some(suffix) = key.strip_prefix(prefix) else {
+            continue;
+        };
+        let first = suffix.chars().next()?;
+        if !prefix.is_empty()
+            && first.is_uppercase()
+            && longest.is_none_or(|best| best.len() < prefix.len())
+        {
+            longest = key.get(..prefix.len());
+        }
+    }
+    longest
+}
+
+#[cfg(test)]
+mod tests {
+    use super::key_prefix;
+
+    #[test]
+    fn a_key_names_an_allowed_family_or_the_control_itself() {
+        for (owner, key, expected) in [
+            ("RadialGauge", "GaugeNeedle", Some("Gauge")),
+            ("LinearGauge", "GaugeNeedle", Some("Gauge")),
+            ("RadialGauge", "RadialGaugeTick", Some("RadialGauge")),
+            ("Compass", "CompassNorth", Some("Compass")),
+            ("Compass", "FocusRing", Some("Focus")),
+            ("Compass", "StateLayer", Some("State")),
+            ("Compass", "GaugeNeedle", None),
+            ("Compass", "compassNorth", None),
+            ("Compass", "Compass", None),
+            ("Compass", "Compassnorth", None),
+            ("Compass", "Compass2", None),
+            ("Compass", "State", None),
+            ("Compass", "", None),
+            ("Compass", "CompassÉtat", Some("Compass")),
+            ("", "North", None),
+        ] {
+            assert_eq!(key_prefix(owner, key), expected, "{owner} using {key}");
+        }
+    }
+
+    #[test]
+    fn an_entire_prefix_is_incomplete_even_when_a_shorter_one_fits() {
+        for key in ["MenuBar", "Menu"] {
+            assert_eq!(key_prefix("MenuBar", key), None, "{key}");
+        }
+    }
+
+    #[test]
+    fn the_longest_prefix_with_an_uppercase_suffix_wins() {
+        for (key, expected) in [
+            ("MenuBarFill", Some("MenuBar")),
+            ("MenuPopup", Some("Menu")),
+            ("MenuBarrier", Some("Menu")),
+            ("Menubar", None),
+        ] {
+            assert_eq!(key_prefix("MenuBar", key), expected, "{key}");
+        }
+    }
+}
