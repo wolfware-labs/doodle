@@ -4,6 +4,7 @@ use crate::bench::control;
 use crate::matrix_tests::Scratch;
 use accesskit::Node;
 use artic_core::Object;
+use artic_core::dispatcher::Dispatcher;
 use artic_core::property::{Affects, Inheritance, Property, PropertyKey, PropertyVisitor};
 use artic_core::reactive::{Signal, effect};
 use artic_core::tree::{NodeId, TreeKind, UiTree};
@@ -89,6 +90,7 @@ struct Probe {
     paints: bool,
     collapsed: bool,
     measured: Cell<bool>,
+    queues: Cell<bool>,
     level: Property<u8>,
     opacity: Property<f32>,
 }
@@ -102,10 +104,21 @@ impl Probe {
             paints,
             collapsed,
             measured: Cell::new(false),
+            queues: Cell::new(false),
             level: Property::new(&LEVEL, 0),
             opacity: Property::new(&OPACITY, 1.0),
         })
         .id()
+    }
+
+    fn queue_work(&self) {
+        if self.queues.get() {
+            let level = self.level;
+            Dispatcher::post_local(move || {
+                level.get();
+                tick(EFFECT);
+            });
+        }
     }
 }
 
@@ -122,6 +135,7 @@ impl Layoutable for Probe {
         if !self.measured.replace(true) {
             tick(FIRST_MEASURE);
         }
+        self.queue_work();
         cx.measure_children(available);
         available
     }
@@ -139,6 +153,7 @@ impl Layoutable for Probe {
 impl Element for Probe {
     fn render(&self, cx: &mut RenderCx<'_>, scene: &mut SceneBuilder) {
         tick(RENDER);
+        self.queue_work();
         if self.paints {
             scene.fill(
                 Rect::from_size(cx.size()),
@@ -347,6 +362,26 @@ fn rejects_another_number_of_elements() {
         rejection(SIZE, 2, collapsed_part, &[1, 2], set_level),
         "probe: elements placed: 1, expected 2",
     );
+}
+
+#[test]
+fn work_queued_by_layout_and_drawing_is_not_timed_there() {
+    let times = time(
+        |tree| {
+            let root = Probe::alloc(tree, true, false);
+            tree.get_as::<Probe>(root).unwrap().queues.set(true);
+            for _ in 0..2 {
+                let child = Probe::alloc(tree, true, false);
+                tree.link_both(root, None, child).unwrap();
+            }
+            root
+        },
+        set_level,
+    );
+    let layout = 3 * (MEASURE + ARRANGE);
+    assert_eq!(times["layout_cold"], (layout + 3 * FIRST_MEASURE) as f64);
+    assert_eq!(times["layout_again"], layout as f64);
+    assert_eq!(times["draw"], (3 * RENDER) as f64);
 }
 
 #[test]

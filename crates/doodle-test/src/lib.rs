@@ -35,7 +35,9 @@ use artic_platform::{
 };
 use artic_render::{PhysicalSize, Renderer, SurfaceId};
 use artic_test::golden::{self, Golden, GoldenError};
+use std::mem::take;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::thread::panicking;
 
 pub mod bench;
 
@@ -55,13 +57,15 @@ pub enum Matrix {
 /// Choose a unique image name per test in the crate so a passing test cannot
 /// remove another test's failure images.
 /// A zero width or height still exercises layout without drawing any pixels.
+/// A task that always queues itself again keeps this from returning, as it would
+/// freeze an app.
 ///
 /// # Errors
 ///
 /// Reports all settings that failed to prepare, render or match their golden.
 /// A panic during building or preparation counts as a failure of that setting.
-/// Fix that panic first. Tasks belong to the thread and can run during the next
-/// setting, causing further failures.
+/// Fix that panic first. The tasks it leaves behind belong to the thread and can
+/// run during the next setting, causing further failures.
 ///
 /// # Panics
 ///
@@ -146,6 +150,10 @@ fn run_settings<N: Into<NodeId>>(
 /// Builds and lays out a control and returns its complete accessibility tree.
 /// The builder can return a typed handle or a node ID. No GPU is required.
 ///
+/// Tasks that layout or drawing queues run before this returns. The tree it
+/// returns does not show what they change. A task that always queues itself again
+/// keeps this from returning, as it would freeze an app.
+///
 /// # Panics
 ///
 /// Panics if the root is not a registered element or the first update omits it.
@@ -161,7 +169,8 @@ pub fn describe<N: Into<NodeId>>(
 }
 
 /// A tree and the scope that owns what its builder creates outside the tree, such as an effect.
-/// The fields drop in this order, since a node may still read a signal of the scope.
+/// A node may still read a signal of the scope, so the tree goes first. The order of the fields
+/// keeps that true when queued work panics.
 #[derive(Default)]
 struct Built {
     tree: UiTree,
@@ -178,6 +187,18 @@ impl Built {
     }
 }
 
+/// What ends may still queue work, and queued work may still use what ends after it. So the queue
+/// runs empty before the tree drops, before the scope ends and after it.
+impl Drop for Built {
+    fn drop(&mut self) {
+        self.scope.0.run(|| {
+            finish();
+            drop(take(&mut self.tree));
+            finish();
+        });
+    }
+}
+
 struct BuildScope(Scope);
 
 impl Default for BuildScope {
@@ -189,6 +210,14 @@ impl Default for BuildScope {
 impl Drop for BuildScope {
     fn drop(&mut self) {
         self.0.dispose_if_reachable();
+        finish();
+    }
+}
+
+/// Runs the work a control left in the queue, unless its thread is panicking.
+fn finish() {
+    if !panicking() {
+        drain();
     }
 }
 
@@ -306,11 +335,14 @@ mod tests {
     use super::*;
     use crate::swatch::Swatch;
     use artic_core::Object;
-    use artic_core::property::PropertyVisitor;
+    use artic_core::property::{Affects, Inheritance, Property, PropertyKey, PropertyVisitor};
     use artic_core::reactive::{Signal, effect, live_counts};
+    use artic_element::{AccessCx, Element, RenderCx};
+    use artic_layout::{ArrangeCx, Layoutable, MeasureCx, Rect, Size};
+    use artic_render::SceneBuilder;
     use artic_render::testing::FirstColor;
     use artic_test::golden::{Image, render};
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     #[test]
@@ -364,12 +396,144 @@ mod tests {
     }
 
     #[test]
-    fn a_tree_goes_before_the_scope_of_its_builder() {
+    fn a_tree_goes_before_its_scope_when_queued_work_panics() {
+        let before = live_counts();
         let last = Rc::new(Cell::new(0));
         let mut built = Built::default();
         built.build(|tree| tree.alloc_typed(LastReading(Signal::new(7), Rc::clone(&last))));
-        drop(built);
+        Dispatcher::post_local(|| panic!("late"));
+        let panic = catch_unwind(AssertUnwindSafe(|| drop(built))).unwrap_err();
+        assert_eq!(panic.downcast_ref(), Some(&"late"));
         assert_eq!(last.get(), 7);
+        assert_eq!(live_counts(), before);
+    }
+
+    /// When a control queues work.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Moment {
+        Measure,
+        Arrange,
+        Render,
+        Describe,
+        TreeDrop,
+        ScopeDrop,
+    }
+
+    /// Queues a task at each moment. All but the last change a property of their control or read
+    /// a signal of its builder, and create an effect.
+    #[derive(Debug)]
+    struct Poster {
+        level: Property<u8>,
+        reading: Signal<u8>,
+        ran: Rc<RefCell<Vec<Moment>>>,
+    }
+
+    static LEVEL: PropertyKey<u8> = PropertyKey::new("Level", Affects::RENDER, Inheritance::None);
+
+    impl Poster {
+        fn alloc(tree: &mut UiTree, ran: &Rc<RefCell<Vec<Moment>>>) -> NodeId {
+            Signal::new(ScopeValue(Rc::clone(ran)));
+            tree.alloc_typed(Self {
+                level: Property::new(&LEVEL, 0),
+                reading: Signal::new(0),
+                ran: Rc::clone(ran),
+            })
+            .id()
+        }
+
+        fn post(&self, moment: Moment) {
+            let (level, reading, ran) = (self.level, self.reading, Rc::clone(&self.ran));
+            Dispatcher::post_local(move || {
+                if moment != Moment::TreeDrop {
+                    level.set(level.get().wrapping_add(1));
+                }
+                effect(move || {
+                    reading.get();
+                });
+                ran.borrow_mut().push(moment);
+            });
+        }
+    }
+
+    impl Drop for Poster {
+        fn drop(&mut self) {
+            self.post(Moment::TreeDrop);
+        }
+    }
+
+    /// A value of a signal that queues a task when its scope ends.
+    struct ScopeValue(Rc<RefCell<Vec<Moment>>>);
+
+    impl Drop for ScopeValue {
+        fn drop(&mut self) {
+            let ran = Rc::clone(&self.0);
+            Dispatcher::post_local(move || ran.borrow_mut().push(Moment::ScopeDrop));
+        }
+    }
+
+    impl Object for Poster {
+        fn visit_properties(&self, visitor: &mut PropertyVisitor<'_>) {
+            visitor.visit(&self.level);
+        }
+    }
+
+    impl Layoutable for Poster {
+        fn measure(&self, _cx: &mut MeasureCx<'_>, available: Size) -> Size {
+            self.post(Moment::Measure);
+            available
+        }
+
+        fn arrange(&self, _cx: &mut ArrangeCx<'_>, _rect: Rect) {
+            self.post(Moment::Arrange);
+        }
+    }
+
+    impl Element for Poster {
+        fn render(&self, _cx: &mut RenderCx<'_>, _scene: &mut SceneBuilder) {
+            self.post(Moment::Render);
+        }
+
+        fn accessibility(&self, cx: &AccessCx<'_>) -> accesskit::Node {
+            self.post(Moment::Describe);
+            cx.container()
+        }
+    }
+
+    artic_element::element_type!(Poster);
+
+    #[test]
+    fn a_control_finishes_its_queued_work_before_it_ends() {
+        let ran = Rc::default();
+        let before = live_counts();
+        describe(PhysicalSize::new(3, 2), |tree| Poster::alloc(tree, &ran));
+        assert_eq!(
+            *ran.borrow(),
+            [
+                Moment::Measure,
+                Moment::Arrange,
+                Moment::Describe,
+                Moment::Render,
+                Moment::TreeDrop,
+                Moment::ScopeDrop,
+            ],
+        );
+        assert!(Dispatcher::is_idle());
+        assert_eq!(live_counts(), before);
+    }
+
+    #[test]
+    fn a_control_that_panics_does_not_run_its_queued_work() {
+        let ran = Rc::new(Cell::new(false));
+        let task = Rc::clone(&ran);
+        let panic = catch_unwind(AssertUnwindSafe(|| {
+            describe(PhysicalSize::new(3, 2), |_| -> NodeId {
+                Dispatcher::post_local(move || task.set(true));
+                panic!("broken control");
+            });
+        }))
+        .unwrap_err();
+        assert_eq!(panic.downcast_ref(), Some(&"broken control"));
+        assert!(!ran.get());
     }
 
     #[derive(Debug)]
