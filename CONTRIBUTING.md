@@ -51,7 +51,7 @@ If the test covers only inputs above and below the limit, both comparisons give 
 
 ## Pull requests and commits
 
-Keep each pull request focused on one issue. Link it with `Closes #<number>` when the change completes the issue. Test changes in behavior and update the affected documentation.
+Keep each pull request focused on one issue. Link it with `Closes #<number>` when the change completes the issue. Test changes in behavior and update the affected documentation. A new control must meet the [control checklist](docs/spec/01-vocabulary.md#control-checklist).
 
 Sign commits. Use [Conventional Commits](https://www.conventionalcommits.org/) for commits and pull request titles. For example, `docs(core): explain property groups` uses the crate name without the `doodle-` prefix. Omit the scope for workspace changes. Use a lowercase imperative summary with no trailing period. Keep the subject within 72 characters and explain why in the body.
 
