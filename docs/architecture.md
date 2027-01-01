@@ -4,7 +4,7 @@ This is the planned layout. The table says what each crate will hold, and some o
 
 | Layer | Crate | Holds | Must not know |
 |---|---|---|---|
-| 0 | `doodle-engine` | Logic with no user interface: scales, series, rows, masks, dates, colors | Artic, pixels, files, the clock |
+| 0 | `doodle-engine` | Logic with no user interface: scales, geometry, series, rows, masks, dates, colors | Artic, pixels, files, the clock |
 | 1 | `doodle-core` | The [shared vocabulary](spec/01-vocabulary.md): property groups, density, theme-key declarations, control information | Any one control, any palette or look but the defaults |
 | 2 | `doodle-theme` | The other palettes and looks, and the types that choose them | Any one control |
 | 2 | `doodle-controls` | The controls, one module per category | The palettes |
