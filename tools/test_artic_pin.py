@@ -240,7 +240,9 @@ class PinTests(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, "-I", "-B", str(SCRIPT), "check"],
             capture_output=True, text=True, encoding="utf-8",
-            env={**os.environ, "ARTIC_UPDATE_GOLDENS": "1", **dict.fromkeys(CREDENTIALS, "dummy")},
+            env={**os.environ, "ARTIC_UPDATE_GOLDENS": "1", "CARGO_TERM_COLOR": "always",
+                 "CARGO_BUILD_WARNINGS": "allow",
+                 **dict.fromkeys(CREDENTIALS, "dummy")},
         )
         self.assertEqual(result.returncode, code, result.stderr)
         return result.stdout + result.stderr
@@ -254,7 +256,8 @@ class PinTests(unittest.TestCase):
             Path(f"crates/{name}/src/lib.rs").write_text(f'#[test] fn fails() {{ panic!("broken {name}"); }}', encoding="utf-8")
 
     def test_dependencies_come_first_then_names(self):
-        self.fail_tests("doodle-theme", "doodle-controls", "doodle-core")
+        self.fail_tests("doodle-controls", "doodle-core")
+        Path("crates/doodle-theme/src/lib.rs").write_text('compile_error!("broken doodle-theme");', encoding="utf-8")
         error = self.check()
         self.assertIn("test failed in crate doodle-core", error)
         self.assertIn("broken doodle-core", error)
@@ -302,6 +305,7 @@ fn main() {
         error = self.check()
         self.assertTrue(error.startswith(f"build failed in {owner}:"), error)
         self.assertIn("fixture build script failed", error)
+        self.assertNotIn("Compiling", error)
 
     def test_member_build_script_failure_names_the_crate(self):
         self.check_build_script_failure(Path("crates/doodle-core"), "crate doodle-core")
@@ -312,25 +316,59 @@ fn main() {
     def test_all_output_of_every_failed_command_is_shown(self):
         subprocess.run(["cargo", "generate-lockfile", "--offline"], check=True)
         run = subprocess.run
+        graph = json.loads(run(["cargo", "metadata", "--format-version", "1", "--no-deps"], check=True, capture_output=True).stdout)
+        ids = {package["name"]: package["id"] for package in graph["packages"]}
+        events = "".join(json.dumps({
+            "reason": "compiler-message", "package_id": ids[name],
+            "message": {"level": level, "message": message, "rendered": rendered},
+        }) + "\n" for name, level, message, rendered in [
+            ("doodle-core", "warning", "unused", "warning: unused\n"),
+            ("doodle-theme", "error", "short", "error: theme\n"),
+            ("doodle-controls", "error", "error: controls\n", None),
+        ])
         script = "error: failed to run custom build command for `outside v0.1.0`"
-        output = f"first line\nerror: one\n{script}\n  --- stdout\n  cause\n  --- stderr\nfailures:\nerror: two\nlast line"
+        output = f"first line \ufffd\nerror: one\n{script}\n  --- stdout\n  cause\n  --- stderr\nfailures:\nerror: two\nlast line"
         rerun = output + "\nerror: test failed, to rerun pass `--lib`"
-        for command, text, code, title in [
-            ("metadata", output, 2, "Artic update incomplete: resolution failed: "),
-            ("build", output.replace(script, "no name"), 2, "Artic update incomplete: build incomplete: "),
-            ("build", output, 1, "build failed in dependency outside: "),
-            ("test", output, 2, "Artic update incomplete: test run incomplete: "),
-            ("test", rerun, 1, "test failed in crate doodle-core: "),
+        doctest = output + "\nerror: doctest failed, to rerun pass `--doc`"
+        for command, stdout, text, code, title in [
+            ("metadata", "", output, 2, "Artic update incomplete: resolution failed: "),
+            ("build", "", output.replace(script, "no name"), 2, "Artic update incomplete: build incomplete: "),
+            ("build", "", output, 1, "build failed in dependency outside: "),
+            ("build", events, output, 1, "build failed in crate doodle-theme: error: theme\nerror: controls\n"),
+            ("test", "", output, 2, "Artic update incomplete: test run incomplete: "),
+            ("test", "", rerun, 1, "test failed in crate doodle-core: "),
+            ("test", "", doctest, 1, "test failed in crate doodle-core: "),
         ]:
             def fail(args, **kwargs):
                 if args[:2] != ["cargo", command]:
                     return run(args, **kwargs)
                 merged = kwargs.get("stderr") == subprocess.STDOUT
-                data = text.encode()
-                return subprocess.CompletedProcess(args, 101, data if merged else b"", None if merged else data)
+                data = text.encode().replace("\ufffd".encode(), b"\xff")
+                return subprocess.CompletedProcess(args, 101, data if merged else stdout.encode(), None if merged else data)
 
-            with self.subTest(command=command, code=code):
+            with self.subTest(command=command, title=title, last=text.splitlines()[-1]):
                 self.assertEqual(self.invoke(fail, code, "check"), f"{title}{text}\n")
+
+    def test_check_refuses_a_stale_lockfile_and_keeps_it(self):
+        before = self.snapshot()
+        self.assertIn("resolution failed", self.invoke(subprocess.run, 2, "check"))
+        self.assertEqual(before, self.snapshot())
+
+    def test_check_refuses_unexpected_metadata_and_a_missing_cargo(self):
+        graph = {"version": 1, "workspace_root": str(self.root), "workspace_members": [],
+                 "packages": [], "resolve": {"nodes": []}}
+        for change, code, text in [
+            ({}, 0, "Checked 0 workspace members."),
+            ({"version": 2}, 2, "Artic update incomplete: unexpected Cargo workspace"),
+            ({"workspace_root": str(self.root.parent)}, 2, "Artic update incomplete: unexpected Cargo workspace"),
+            ({"resolve": None}, 2, "Artic update incomplete: "),
+        ]:
+            def run(args, **kwargs):
+                return subprocess.CompletedProcess(args, 0, json.dumps({**graph, **change}).encode(), b"")
+
+            with self.subTest(change=change):
+                self.assertIn(text, self.invoke(run, code, "check"))
+        self.assertIn("Artic update incomplete: no cargo", self.invoke(FileNotFoundError("no cargo"), 2, "check"))
 
     def test_malformed_branch_tip_is_refused_before_writing(self):
         before = self.snapshot()
@@ -359,19 +397,19 @@ fn main() {
         self.check_cause("build.rs", 'fn main() { println!("ROOT CAUSE"); eprintln!("note"); std::process::exit(1); }', "ROOT CAUSE", "note")
 
     def test_cause_after_long_stderr_of_a_script(self):
-        self.check_cause("build.rs", 'fn main() { for i in 0..200 { eprintln!("log line {i}"); } panic!("ROOT CAUSE"); }', "ROOT CAUSE")
+        self.check_cause("build.rs", 'fn main() { for i in 0..600 { eprintln!("log line {i}"); } panic!("ROOT CAUSE"); }', "ROOT CAUSE", "bytes left out")
 
     def test_cause_before_long_stdout_of_a_script(self):
         self.check_cause("build.rs", """
 fn main() {
     println!("cargo::error=ROOT CAUSE");
-    for i in 0..200 {
+    for i in 0..400 {
         println!("cargo::rerun-if-changed=src/{i}");
     }
     eprintln!("note");
     std::process::exit(1);
 }
-""", "error: doodle-core@0.1.0: ROOT CAUSE")
+""", "error: doodle-core@0.1.0: ROOT CAUSE", "bytes left out")
 
     def test_cause_of_an_abort_among_passing_tests(self):
         many = "".join(f"#[test] fn passes_{i}() {{}}\n" for i in range(200))
@@ -395,9 +433,10 @@ fn z() {
 }
 """, "overflowed its stack")
 
-    def test_first_and_last_of_thirty_failures(self):
-        pictures = "".join(f'#[test] fn picture_{i}() {{ panic!("picture {i} differs in 812 pixels"); }}\n' for i in range(10, 40))
-        self.check_cause("src/lib.rs", pictures, "picture 10 differs", "picture 39 differs")
+    def test_first_and_last_of_fifty_failures(self):
+        pictures = "".join(f'#[test] fn picture_{i}() {{ panic!("picture {i} differs in 812 pixels"); }}\n' for i in range(10, 60))
+        with patch.dict(os.environ, RUST_TEST_THREADS="1"):
+            self.check_cause("src/lib.rs", pictures, "picture 10 differs", "picture 59 differs", "bytes left out")
 
     def check_custom_runner(self, macro):
         self.append("doodle-core", '[[test]]\nname = "pictures"\nharness = false\n')
