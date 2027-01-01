@@ -52,7 +52,9 @@ impl<'a> Spec<'a> {
         let mut headings = BTreeSet::new();
         let mut tables = BTreeSet::new();
         let mut section = (TITLE, "");
+        let mut after_empty = false;
         while let Some((index, line)) = lines.next() {
+            let starts_block = std::mem::replace(&mut after_empty, line.is_empty());
             if line.trim_start().starts_with('#') {
                 section = *SECTIONS
                     .iter()
@@ -63,6 +65,12 @@ impl<'a> Spec<'a> {
                 }
             } else if line.contains('|') {
                 let (heading, columns) = section;
+                if !starts_block {
+                    return Err(format!(
+                        "{heading}, line {}: a table needs an empty line before it",
+                        index + 1
+                    ));
+                }
                 if !tables.insert(heading) || line != columns {
                     return Err(format!(
                         "{heading}, line {}: unexpected table row {line}",
@@ -87,6 +95,12 @@ impl<'a> Spec<'a> {
                 if empty && heading != EXCEPTIONS {
                     return Err(format!("{heading}, line {}: empty table", index + 3));
                 }
+            } else if !line.is_empty() && !is_text(line) {
+                return Err(format!(
+                    "{}, line {}: unsupported line {line}",
+                    section.0,
+                    index + 1
+                ));
             }
         }
         for &(heading, columns) in SECTIONS {
@@ -164,6 +178,19 @@ impl<'a> Spec<'a> {
         }
         Some(())
     }
+}
+
+/// Whether the line is a paragraph or a list item. Everything that could hide a table starts in
+/// another way: a comment, a tag, a fence, an indented block, a quote.
+fn is_text(line: &str) -> bool {
+    let numbered = line.split_once(". ").is_some_and(|(number, _)| {
+        !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+    });
+    let code = line.starts_with('`') && !line.starts_with("``");
+    numbered
+        || code
+        || line.starts_with("- ")
+        || line.starts_with(|c: char| c.is_ascii_alphabetic())
 }
 
 fn name(cell: &str) -> Option<&str> {
@@ -256,6 +283,41 @@ fn invalid_cells_and_interrupted_tables_report_the_section_and_line() {
         let edited = page.replacen(from, to, 1);
         let message = Spec::read(&edited).unwrap_err();
         assert!(message.starts_with(&format!("{table}, line ")), "{message}");
+    }
+}
+
+#[test]
+fn lines_that_could_hide_a_table_are_refused() {
+    let page = page().replace("\r\n", "\n");
+    let header = "| Attempted | Canonical |";
+    let line = page.lines().position(|line| line == header).unwrap() + 1;
+    for (before, problem) in [
+        ("<!--\n\n", "unsupported line <!--"),
+        ("<details>\n\n", "unsupported line <details>"),
+        ("```\n\n", "unsupported line ```"),
+        ("~~~\n\n", "unsupported line ~~~"),
+        ("    code\n\n", "unsupported line     code"),
+        ("> quote\n\n", "unsupported line > quote"),
+        ("[name]: target\n\n", "unsupported line [name]: target"),
+        (". item\n\n", "unsupported line . item"),
+        (" \n", "unsupported line  "),
+        ("Hidden | Table\n\n", "unexpected table row Hidden | Table"),
+    ] {
+        let edited = page.replacen(header, &format!("{before}{header}"), 1);
+        assert_eq!(
+            Spec::read(&edited).unwrap_err(),
+            format!("{OTHER}, line {line}: {problem}")
+        );
+    }
+    for text in ["Text", "- item"] {
+        let edited = page.replacen(header, &format!("{text}\n{header}"), 1);
+        assert_eq!(
+            Spec::read(&edited).unwrap_err(),
+            format!(
+                "{OTHER}, line {}: a table needs an empty line before it",
+                line + 1
+            )
+        );
     }
 }
 
