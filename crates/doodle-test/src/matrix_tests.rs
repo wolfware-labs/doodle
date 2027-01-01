@@ -28,10 +28,10 @@ const SETTINGS: [&str; 16] = [
     "classic.daylight.compact",
 ];
 
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Scratch {
-    fn new(case: &str) -> Self {
+    pub(crate) fn new(case: &str) -> Self {
         assert_ne!(env::var("ARTIC_UPDATE_GOLDENS").as_deref(), Ok("1"));
         let pid = std::process::id();
         for attempt in 0..100 {

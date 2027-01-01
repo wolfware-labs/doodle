@@ -37,6 +37,8 @@ use artic_render::{PhysicalSize, Renderer, SurfaceId};
 use artic_test::golden::{self, Golden, GoldenError};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+pub mod bench;
+
 /// Which visual settings to compare for a control.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -173,11 +175,16 @@ fn mount<N: Into<NodeId>>(
             "root {root:?} is not a registered element in this tree"
         ));
     }
-    // Artic's runner drains pending work on both sides of the template pass.
-    drain();
-    apply_templates(&mut tree, &types, root, TemplateLimits::default());
-    drain();
+    settle(&mut tree, &types, root);
     Ok((tree, types, root))
+}
+
+/// Does the work that waits for a frame, in the order of Artic's runner: it drains pending work
+/// on both sides of the template pass.
+fn settle(tree: &mut UiTree, types: &ElementTypes, root: NodeId) {
+    drain();
+    apply_templates(tree, types, root, TemplateLimits::default());
+    drain();
 }
 
 fn drain() {
@@ -195,26 +202,30 @@ fn prepare<N: Into<NodeId>>(
     build: impl FnOnce(&mut UiTree) -> N,
 ) -> Result<(Frame, TreeUpdate), String> {
     let (mut tree, types, root) = mount(build)?;
+    let mut text = artic_test::text::engine();
+    let clock = Clock::frozen();
+    let mut capture = Capture(None);
+    let mut services = FrameServices::new(&types, &mut text, &clock);
+    services.accessibility = Some(&mut capture);
+    let frame = draw_frame(&mut Pipeline::new(), &mut tree, root, size, &mut services);
+    Ok((frame, capture.finish(root)?))
+}
+
+/// Lays out and records one frame. Images and benchmarks share it, so they draw the same control.
+fn draw_frame(
+    pipeline: &mut Pipeline,
+    tree: &mut UiTree,
+    root: NodeId,
+    size: PhysicalSize,
+    services: &mut FrameServices<'_>,
+) -> Frame {
     let info = SurfaceInfo {
         size,
         scale: 1.0,
         display: DisplayId::new(1),
         refresh_rate: None,
     };
-    let mut text = artic_test::text::engine();
-    let clock = Clock::frozen();
-    let mut capture = Capture(None);
-    let mut services = FrameServices::new(&types, &mut text, &clock);
-    services.accessibility = Some(&mut capture);
-    let frame = Pipeline::new().prepare(
-        &mut tree,
-        root,
-        SurfaceId::new(1),
-        &info,
-        &mut services,
-        Axes::NONE,
-    );
-    Ok((frame, capture.finish(root)?))
+    pipeline.prepare(tree, root, SurfaceId::new(1), &info, services, Axes::NONE)
 }
 
 struct Capture(Option<TreeUpdate>);
@@ -240,6 +251,9 @@ impl Capture {
             .ok_or_else(|| format!("missing full accessibility update for root {root:?}"))
     }
 }
+
+#[cfg(test)]
+mod bench_tests;
 
 #[cfg(test)]
 mod matrix_tests;
