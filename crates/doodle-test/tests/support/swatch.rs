@@ -1,28 +1,43 @@
 use accesskit::{Node, Role};
 use artic_core::Object;
-use artic_core::property::PropertyVisitor;
+use artic_core::property::{Affects, Inheritance, Property, PropertyKey, PropertyVisitor};
 use artic_core::tree::{Handle, UiTree};
 use artic_element::{AccessCx, Element, RenderCx};
 use artic_layout::{ArrangeCx, Layoutable, MeasureCx, Rect, Size};
 use artic_render::{Color, Layers, SceneBuilder};
 
+static COLOR: PropertyKey<Color> = PropertyKey::new("Color", Affects::RENDER, Inheritance::None);
+
 #[derive(Debug)]
-pub enum Swatch {
+enum Kind {
     Readings,
     Pressure,
     Hidden,
     Level,
 }
 
+#[derive(Debug)]
+pub struct Swatch {
+    kind: Kind,
+    pub color: Property<Color>,
+}
+
 impl Swatch {
     pub fn build(tree: &mut UiTree) -> Handle<Self> {
-        tree.alloc_typed(Self::Readings)
+        tree.alloc_typed(Self::new(Kind::Readings))
+    }
+
+    fn new(kind: Kind) -> Self {
+        Self {
+            kind,
+            color: Property::new(&COLOR, Color::rgb(255, 0, 0)),
+        }
     }
 
     pub fn with_children(tree: &mut UiTree) -> Handle<Self> {
         let root = Self::build(tree);
-        for reading in [Self::Pressure, Self::Hidden, Self::Level] {
-            let child = tree.alloc_typed(reading);
+        for kind in [Kind::Pressure, Kind::Hidden, Kind::Level] {
+            let child = tree.alloc_typed(Self::new(kind));
             tree.link_both(root.id(), None, child.id())
                 .expect("link a fresh reading");
         }
@@ -31,7 +46,9 @@ impl Swatch {
 }
 
 impl Object for Swatch {
-    fn visit_properties(&self, _visitor: &mut PropertyVisitor<'_>) {}
+    fn visit_properties(&self, visitor: &mut PropertyVisitor<'_>) {
+        visitor.visit(&self.color);
+    }
 }
 
 impl Layoutable for Swatch {
@@ -46,24 +63,24 @@ impl Layoutable for Swatch {
 
 impl Element for Swatch {
     fn render(&self, cx: &mut RenderCx<'_>, scene: &mut SceneBuilder) {
-        scene.fill(Rect::from_size(cx.size()), Color::rgb(255, 0, 0));
+        scene.fill(Rect::from_size(cx.size()), self.color.get());
     }
 
     fn layers(&self, _size: Size) -> Layers {
         Layers {
-            visible: !matches!(self, Self::Hidden),
+            visible: !matches!(self.kind, Kind::Hidden),
             ..Layers::default()
         }
     }
 
     fn accessibility(&self, cx: &AccessCx<'_>) -> Node {
         let mut node = cx.container();
-        match self {
-            Self::Readings => {
+        match self.kind {
+            Kind::Readings => {
                 node.set_role(Role::Group);
                 node.set_label("Readings");
             }
-            Self::Pressure => {
+            Kind::Pressure => {
                 node.set_role(Role::Meter);
                 node.set_label("Pressure");
                 node.set_value("7 bar");
@@ -71,8 +88,8 @@ impl Element for Swatch {
                 node.set_min_numeric_value(0.0);
                 node.set_max_numeric_value(10.0);
             }
-            Self::Hidden => node.set_label("Hidden"),
-            Self::Level => {
+            Kind::Hidden => node.set_label("Hidden"),
+            Kind::Level => {
                 node.set_role(Role::Meter);
                 node.set_label("Level");
                 node.set_value("25%");
