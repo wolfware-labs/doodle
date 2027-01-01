@@ -541,30 +541,19 @@ fn self_build() {
 
 #[test]
 fn only_control_tests_may_use_the_theme() {
-    let mut failures = Vec::new();
-    for (from, to, kind, rule) in [
-        (3, 2, "dev", None),
-        (3, 2, "build", Some(THEME)),
-        (2, 3, "dev", Some(DOWN)),
-        (2, 3, "build", Some(DOWN)),
+    let layers = layers(include_str!("../../../docs/architecture.md")).unwrap();
+    for (from, to, dev, rule) in [
+        ("doodle-controls", "doodle-theme", true, None),
+        ("doodle-controls", "doodle-theme", false, Some(THEME)),
+        ("doodle-theme", "doodle-controls", true, Some(DOWN)),
+        ("doodle-theme", "doodle-controls", false, Some(DOWN)),
     ] {
-        let mut graph = valid();
-        let name = |index: usize| graph["packages"][index]["name"].as_str().unwrap();
-        let edge = format!("{} -{kind}-> {}", name(from), name(to));
-        graph["resolve"]["nodes"][from]["deps"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"pkg":format!("p{to}"),"dep_kinds":[{"kind":kind}]}));
-        let expected = match rule {
-            Some(rule) => Err(format!("{edge}\n  rule: {rule}\n  table: {DOC}")),
-            None => Ok(()),
-        };
-        let result = check(&document(), &graph);
-        if result != expected {
-            failures.push((edge, result));
-        }
+        assert_eq!(
+            direct_rule(from, to, dev, layers[from], Some(layers[to])),
+            rule,
+            "{from} -> {to}, dev: {dev}"
+        );
     }
-    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
