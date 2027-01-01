@@ -1,3 +1,5 @@
+//! The scale, value and density properties that controls share.
+
 use artic_core::property::{Affects, AttachedKey, Inheritance, Property};
 use artic_macros::{UiEnum, UiProperties};
 
@@ -65,7 +67,7 @@ static DENSITY: AttachedKey<Density> = AttachedKey::new(
     "Density",
     Affects::LAYOUT.union(Affects::RENDER),
     Inheritance::Replace,
-    || Density::Comfortable,
+    Density::default,
 );
 
 /// Spacing inherited from the nearest ancestor that sets it.
