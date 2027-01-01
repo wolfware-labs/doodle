@@ -1,6 +1,6 @@
 //! Read the tables of Specification 1 without following any links.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 const TITLE: &str = "# Doodle Specification 1: Vocabulary";
@@ -34,11 +34,22 @@ pub fn page() -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
+#[derive(Debug)]
+pub struct TypeRow<'a> {
+    pub category: &'a str,
+    pub kind: &'a str,
+    sets: Vec<&'a str>,
+    line: usize,
+}
+
 #[derive(Debug, Default)]
 pub struct Spec<'a> {
     pub shared: Vec<(&'a str, &'a str, &'a str)>,
     pub other: Vec<(&'a str, &'a str)>,
     pub prefixes: Vec<(&'a str, Option<&'a str>)>,
+    pub types: BTreeMap<&'a str, TypeRow<'a>>,
+    pub members: Vec<(&'a str, &'a str, &'a str)>,
+    pub exceptions: Vec<(usize, &'a str, &'a str, &'a str)>,
 }
 
 impl<'a> Spec<'a> {
@@ -87,7 +98,7 @@ impl<'a> Spec<'a> {
                 }
                 let mut empty = true;
                 while let Some((row, text)) = lines.next_if(|(_, text)| !text.trim().is_empty()) {
-                    spec.row(heading, text).ok_or_else(|| {
+                    spec.row(heading, text, row + 1).ok_or_else(|| {
                         format!("{heading}, line {}: invalid row {text}", row + 1)
                     })?;
                     empty = false;
@@ -108,10 +119,55 @@ impl<'a> Spec<'a> {
                 return Err(format!("missing heading or table {heading}"));
             }
         }
+        spec.check_references()?;
         Ok(spec)
     }
 
-    fn row(&mut self, heading: &str, text: &'a str) -> Option<()> {
+    fn check_references(&self) -> Result<(), String> {
+        for (owner, row) in &self.types {
+            for (index, set) in row.sets.iter().enumerate() {
+                if row.sets[..index].contains(set) {
+                    return Err(format!(
+                        "{CONTROLS}, line {}: {owner} repeats set {set}",
+                        row.line
+                    ));
+                }
+                if !self.shared.iter().any(|(known, _, _)| known == set) {
+                    return Err(format!(
+                        "{CONTROLS}, line {}: {owner} names unknown set {set}",
+                        row.line
+                    ));
+                }
+            }
+        }
+        for &(line, owner, member, _) in &self.exceptions {
+            let Some(row) = self.types.get(owner) else {
+                return Err(format!("{EXCEPTIONS}, line {line}: unknown type {owner}"));
+            };
+            if !self.members_of(owner, row).any(|(_, name)| name == member) {
+                return Err(format!(
+                    "{EXCEPTIONS}, line {line}: unknown member {owner}.{member}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The kind and name of each member, including those supplied by shared sets.
+    pub fn members_of(
+        &self,
+        owner: &str,
+        row: &TypeRow<'_>,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> {
+        let own = self.members.iter().filter(move |&&(ty, _, _)| ty == owner);
+        let shared = self
+            .shared
+            .iter()
+            .filter(move |(set, _, _)| row.sets.contains(set));
+        own.chain(shared).map(|&(_, name, kind)| (kind, name))
+    }
+
+    fn row(&mut self, heading: &str, text: &'a str, line: usize) -> Option<()> {
         let cells = text
             .strip_prefix('|')?
             .strip_suffix('|')?
@@ -137,7 +193,7 @@ impl<'a> Spec<'a> {
                 self.shared.push((name(set)?, member, kind));
             }
             (CONTROLS, &[category, owner, kind, shared, issue]) => {
-                name(owner)?;
+                let owner = name(owner)?;
                 if !matches!(
                     category,
                     "AI" | "Automation"
@@ -149,20 +205,36 @@ impl<'a> Spec<'a> {
                         | "Scheduling"
                         | "Theming"
                 ) || !matches!(kind, "control" | "part" | "config" | "value")
-                    || (shared != "-" && !names(shared))
                     || issue.strip_prefix('#')?.parse::<u32>().ok()? == 0
                 {
                     return None;
                 }
+                let sets = if shared == "-" {
+                    Vec::new()
+                } else {
+                    names(shared)?
+                };
+                let row = TypeRow {
+                    category,
+                    kind,
+                    sets,
+                    line,
+                };
+                if self.types.insert(owner, row).is_some() {
+                    return None;
+                }
             }
-            (PARTS, &[owners, _]) if names(owners) => {}
+            (PARTS, &[owners, _]) if names(owners).is_some() => {}
             (PROPERTIES, &[owner, property, "one-way" | "two-way" | "read-only"]) => {
-                name(owner)?;
-                name(property)?;
+                self.members
+                    .push((name(owner)?, name(property)?, "property"));
             }
-            (EVENTS, &[owner, event]) | (EXCEPTIONS, &[owner, event, _]) => {
-                name(owner)?;
-                name(event)?;
+            (EVENTS, &[owner, event]) => {
+                self.members.push((name(owner)?, name(event)?, "event"));
+            }
+            (EXCEPTIONS, &[owner, member, reason]) => {
+                self.exceptions
+                    .push((line, name(owner)?, name(member)?, reason));
             }
             (OTHER, &[attempted, canonical]) => {
                 self.other.push((name(attempted)?, name(canonical)?))
@@ -212,8 +284,8 @@ fn name(cell: &str) -> Option<&str> {
         .then_some(word)
 }
 
-fn names(cell: &str) -> bool {
-    cell.split(", ").all(|part| name(part).is_some())
+fn names(cell: &str) -> Option<Vec<&str>> {
+    cell.split(", ").map(name).collect()
 }
 
 #[test]
@@ -234,6 +306,83 @@ fn title_headings_and_table_headers_must_match() {
         assert!(
             Spec::read(&edited).is_err(),
             "accepted {from} changed to {to}"
+        );
+    }
+}
+
+#[test]
+fn every_type_names_existing_shared_sets() {
+    let page = page();
+    for owner in ["RadialGauge", "AreaChart"] {
+        let (index, row) = page
+            .lines()
+            .enumerate()
+            .find(|(_, row)| row.contains(&format!("| `{owner}` | control |")))
+            .unwrap();
+        let edited = page.replacen(row, &row.replace("`Scale`", "`Scael`"), 1);
+        assert_eq!(
+            Spec::read(&edited).unwrap_err(),
+            format!(
+                "{CONTROLS}, line {}: {owner} names unknown set Scael",
+                index + 1
+            )
+        );
+    }
+}
+
+#[test]
+fn a_type_cannot_repeat_a_shared_set() {
+    let edited = page().replacen("`Scale` | #33", "`Scale`, `Scale` | #33", 1);
+    let line = edited
+        .lines()
+        .position(|row| row.contains("`Scale`, `Scale`"))
+        .unwrap()
+        + 1;
+    assert_eq!(
+        Spec::read(&edited).err(),
+        Some(format!(
+            "{CONTROLS}, line {line}: AreaChart repeats set Scale"
+        ))
+    );
+}
+
+#[test]
+fn exceptions_name_a_member_of_their_owner() {
+    let page = page().replace("\r\n", "\n");
+    let header = "| Type | Name | Reason |\n|---|---|---|";
+    let row = |owner, member| {
+        page.replacen(
+            header,
+            &format!("{header}\n| `{owner}` | `{member}` | Local spelling |"),
+            1,
+        )
+    };
+    for (owner, member) in [
+        ("RadialGauge", "Unit"),
+        ("RadialGauge", "Minimum"),
+        ("RadialGauge", "ValueChanged"),
+        ("Breadcrumb", "StepPicked"),
+    ] {
+        Spec::read(&row(owner, member)).unwrap();
+    }
+    for (owner, member, problem) in [
+        ("Unknown", "Unit", "unknown type Unknown"),
+        ("GaugeBand", "Unit", "unknown member GaugeBand.Unit"),
+        (
+            "RadialGauge",
+            "Missing",
+            "unknown member RadialGauge.Missing",
+        ),
+    ] {
+        let edited = row(owner, member);
+        let line = edited
+            .lines()
+            .position(|s| s.ends_with("| Local spelling |"))
+            .unwrap()
+            + 1;
+        assert_eq!(
+            Spec::read(&edited).err(),
+            Some(format!("{EXCEPTIONS}, line {line}: {problem}"))
         );
     }
 }
@@ -261,6 +410,17 @@ fn invalid_cells_and_interrupted_tables_report_the_section_and_line() {
         ),
         (CONTROLS, "| Charts | `AreaChart`", "| Plots | `AreaChart`"),
         (CONTROLS, "`AreaChart` | control", "`AreaChart` | widget"),
+        (
+            CONTROLS,
+            "| Automation | `RadialGauge`",
+            "| Plots | `RadialGauge`",
+        ),
+        (
+            CONTROLS,
+            "`RadialGauge` | control",
+            "`RadialGauge` | widget",
+        ),
+        (CONTROLS, "| Charts | `BarChart`", "| Charts | `AreaChart`"),
         (
             CONTROLS,
             "`Density`, `Scale` | #33",

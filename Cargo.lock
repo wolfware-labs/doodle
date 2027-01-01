@@ -688,6 +688,7 @@ dependencies = [
  "artic-registry",
  "doodle-controls",
  "doodle-core",
+ "doodle-registration-fixture",
  "doodle-theme",
  "doodle-ui",
  "serde_json",

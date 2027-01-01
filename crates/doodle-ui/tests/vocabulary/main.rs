@@ -4,9 +4,14 @@ mod spec;
 
 use std::fmt::Debug;
 
-use artic_registry::{PropertyGroup, PropertyInfo, UI_TYPES, crate_of};
-use doodle::core::{NameKind, OTHER_NAMES, PREFIXES, SHARED, SharedName};
+use artic::element::{Appearance, Identity, Interaction, Layout};
+use artic_registry::{
+    AttachedPropertyInfo, AttachedTarget, PropertyGroup, PropertyInfo, TypeInfo, TypeKind,
+    UI_TYPES, UiType, crate_of,
+};
+use doodle::core::{ControlInfo, NameKind, OTHER_NAMES, PREFIXES, SHARED, SharedName, controls};
 use doodle::{controls as _, theme as _};
+use doodle_registration_fixture::RadialGauge;
 use spec::{Spec, page};
 
 fn compare<T: Debug + PartialEq>(table: &str, page: &[T], code: &[T]) -> Result<(), String> {
@@ -49,6 +54,7 @@ fn the_three_tables_match_the_page() {
             .collect(),
         other: OTHER_NAMES.to_vec(),
         prefixes: PREFIXES.to_vec(),
+        ..Spec::default()
     };
     check_tables(&Spec::read(&page()).unwrap(), &code).unwrap();
 }
@@ -300,4 +306,274 @@ fn a_group_must_match_exactly_and_cannot_keep_an_exemption() {
             "Scale needs a group with [\"Maximum\", \"Minimum\"]"
         );
     }
+}
+
+fn is_product(path: &str) -> bool {
+    matches!(
+        crate_of(path),
+        "doodle" | "doodle_core" | "doodle_controls" | "doodle_theme"
+    )
+}
+
+fn compare_type(spec: &Spec<'_>, ty: &TypeInfo, infos: &[&ControlInfo]) -> Vec<String> {
+    let owner = ty.name;
+    let Some(row) = spec.types.get(owner) else {
+        return vec![format!("{owner}: missing from Control types")];
+    };
+    let mut differences = Vec::new();
+    let mut matching = infos
+        .iter()
+        .filter(|info| std::ptr::eq(info.type_info(), ty));
+    match (row.kind, matching.next(), matching.next()) {
+        (_, _, Some(_)) => differences.push(format!("{owner}: multiple ControlInfo entries")),
+        ("control", None, _) => differences.push(format!("{owner}: missing ControlInfo")),
+        ("control", Some(info), _) => {
+            if info.category() != row.category {
+                differences.push(format!(
+                    "{owner}: category {} on page, {} in code",
+                    row.category,
+                    info.category()
+                ));
+            }
+        }
+        (kind, Some(_), _) => {
+            differences.push(format!("{owner}: {kind} has unexpected ControlInfo"))
+        }
+        _ => {}
+    }
+
+    let universal = [
+        Layout::METHODS,
+        Appearance::METHODS,
+        Interaction::METHODS,
+        Identity::METHODS,
+    ];
+    let grouped = ty
+        .groups
+        .iter()
+        .filter(|group| !universal.contains(&group.methods))
+        .flat_map(|group| group.properties);
+    let code: Vec<_> = ty
+        .properties
+        .iter()
+        .chain(grouped)
+        .map(|property| ("property", property.name))
+        .chain(
+            ty.attached_properties
+                .iter()
+                .map(|property| ("property", property.name)),
+        )
+        .chain(ty.events.iter().map(|event| ("event", event.name)))
+        .collect();
+    let page: Vec<_> = spec.members_of(owner, row).collect();
+    for (source, rows, target, other) in [
+        ("in code", &code, "page", &page),
+        ("on page", &page, "code", &code),
+    ] {
+        for (index, &(kind, name)) in rows.iter().enumerate() {
+            if rows[..index].contains(&(kind, name)) {
+                differences.push(format!("{owner}: duplicate {kind} {name} {source}"));
+            } else if !other.contains(&(kind, name)) {
+                differences.push(format!("{owner}: {kind} {name} missing from {target}"));
+            }
+        }
+    }
+    differences
+}
+
+#[test]
+fn only_doodle_crates_supply_product_types() {
+    for path in [
+        "doodle::A",
+        "doodle_core::B",
+        "doodle_theme::C",
+        "doodle_controls::charts::D",
+    ] {
+        assert!(is_product(path), "{path}");
+    }
+    for path in [
+        RadialGauge::TYPE_INFO.rust_path,
+        "doodle_controls_more::E",
+        "artic::A",
+    ] {
+        assert!(!is_product(path), "{path}");
+    }
+}
+
+#[test]
+fn registered_types_match_the_page() {
+    let page = page();
+    let spec = Spec::read(&page).unwrap();
+    let infos = controls();
+    let mut differences = Vec::new();
+    for &ty in UI_TYPES.iter() {
+        if is_product(ty.rust_path) {
+            differences.extend(compare_type(&spec, ty, &infos));
+        }
+    }
+    differences.extend(compare_type(&spec, RadialGauge::TYPE_INFO, &infos));
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+fn gauge_differences(page: &str) -> Vec<String> {
+    compare_type(
+        &Spec::read(page).unwrap(),
+        RadialGauge::TYPE_INFO,
+        &controls(),
+    )
+}
+
+const UNIT: &str = "| `RadialGauge` | `Unit` | one-way |\n";
+
+fn with_gauge_event(page: &str, event: &str) -> String {
+    let row = "| `Breadcrumb` | `StepPicked` |";
+    page.replacen(row, &format!("| `RadialGauge` | `{event}` |\n{row}"), 1)
+}
+
+#[test]
+fn a_property_missing_from_the_page_is_reported() {
+    let edited = page().replace("\r\n", "\n").replacen(UNIT, "", 1);
+    assert_eq!(
+        gauge_differences(&edited),
+        ["RadialGauge: property Unit missing from page"]
+    );
+}
+
+#[test]
+fn an_extra_property_on_the_page_is_reported() {
+    let extra = format!("{UNIT}| `RadialGauge` | `Extra` | one-way |\n");
+    let edited = page().replace("\r\n", "\n").replacen(UNIT, &extra, 1);
+    assert_eq!(
+        gauge_differences(&edited),
+        ["RadialGauge: property Extra missing from code"]
+    );
+}
+
+#[test]
+fn a_member_can_only_be_listed_once_including_shared_sets() {
+    let extra = format!("{UNIT}{UNIT}| `RadialGauge` | `Value` | one-way |\n");
+    let edited = page().replace("\r\n", "\n").replacen(UNIT, &extra, 1);
+    assert_eq!(
+        gauge_differences(&with_gauge_event(&edited, "ValueChanged")),
+        [
+            "RadialGauge: duplicate property Unit on page",
+            "RadialGauge: duplicate property Value on page",
+            "RadialGauge: duplicate event ValueChanged on page",
+        ]
+    );
+}
+
+#[test]
+fn moving_a_property_to_events_reports_both_differences() {
+    let edited = page().replace("\r\n", "\n").replacen(UNIT, "", 1);
+    assert_eq!(
+        gauge_differences(&with_gauge_event(&edited, "Unit")),
+        [
+            "RadialGauge: property Unit missing from page",
+            "RadialGauge: event Unit missing from code",
+        ]
+    );
+}
+
+#[test]
+fn shared_and_direct_events_count_the_same_way() {
+    let page = page().replace("\r\n", "\n");
+    let direct = page
+        .replacen("`Scale`, `Value` | #26", "`Scale` | #26", 1)
+        .replacen(
+            UNIT,
+            &format!("{UNIT}| `RadialGauge` | `Value` | one-way |\n"),
+            1,
+        );
+    assert_eq!(
+        gauge_differences(&direct),
+        ["RadialGauge: event ValueChanged missing from page"]
+    );
+    let edited = with_gauge_event(&direct, "ValueChanged");
+    assert!(gauge_differences(&edited).is_empty());
+}
+
+#[test]
+fn the_type_category_and_role_must_match() {
+    let page = page().replace("\r\n", "\n");
+    let row = page
+        .lines()
+        .find(|row| row.starts_with("| Automation | `RadialGauge` |"))
+        .unwrap();
+    for (replacement, problem) in [
+        (String::new(), "RadialGauge: missing from Control types"),
+        (
+            row.replace("Automation", "Charts") + "\n",
+            "RadialGauge: category Charts on page, Automation in code",
+        ),
+        (
+            row.replace("control", "part") + "\n",
+            "RadialGauge: part has unexpected ControlInfo",
+        ),
+    ] {
+        let edited = page.replacen(&format!("{row}\n"), &replacement, 1);
+        assert_eq!(gauge_differences(&edited), [problem]);
+    }
+}
+
+#[test]
+fn control_information_matches_one_descriptor() {
+    let page = page();
+    let spec = Spec::read(&page).unwrap();
+    let gauge = RadialGauge::TYPE_INFO;
+    let infos = controls();
+    let info = infos
+        .iter()
+        .copied()
+        .find(|info| std::ptr::eq(info.type_info(), gauge))
+        .unwrap();
+    static OTHER: TypeInfo =
+        TypeInfo::node("RadialGauge", RadialGauge::TYPE_INFO.rust_path, |_| false);
+    let other = ControlInfo::new(&OTHER, "Automation", "Other dial", "<Dial/>", &[], "other");
+    assert_eq!(
+        compare_type(&spec, gauge, &[&other]),
+        ["RadialGauge: missing ControlInfo"]
+    );
+    assert_eq!(
+        compare_type(&spec, gauge, &[info, info]),
+        ["RadialGauge: multiple ControlInfo entries"]
+    );
+}
+
+#[test]
+fn a_configuration_can_own_an_attached_property() {
+    let page = page();
+    let spec = Spec::read(&page).unwrap();
+    let theming = TypeInfo::node("Theming", "doodle_core::Theming", |_| false);
+    assert_eq!(
+        compare_type(&spec, &theming, &[]),
+        ["Theming: property Density missing from code"]
+    );
+    static ATTACHED: [AttachedPropertyInfo; 1] = [AttachedPropertyInfo::new(
+        "Density",
+        "Density",
+        AttachedTarget::Any,
+    )];
+    let attached = theming.with_attached_properties(&ATTACHED);
+    assert!(compare_type(&spec, &attached, &[]).is_empty());
+    static OWN: [PropertyInfo; 1] = [PropertyInfo::new("Density", "density", "Density")];
+    assert_eq!(
+        compare_type(&spec, &attached.with_properties(&OWN), &[]),
+        ["Theming: duplicate property Density in code"]
+    );
+}
+
+#[test]
+fn a_part_can_be_an_artic_value_without_control_information() {
+    let page = page();
+    let spec = Spec::read(&page).unwrap();
+    static PROPERTIES: [PropertyInfo; 3] = [
+        PropertyInfo::new("From", "from", "f64"),
+        PropertyInfo::new("To", "to", "f64"),
+        PropertyInfo::new("Kind", "kind", "Kind"),
+    ];
+    let band = TypeInfo::node("GaugeBand", "doodle_controls::GaugeBand", |_| false)
+        .with_kind(TypeKind::Value)
+        .with_properties(&PROPERTIES);
+    assert!(compare_type(&spec, &band, &[]).is_empty());
 }
