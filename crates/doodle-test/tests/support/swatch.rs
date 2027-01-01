@@ -46,7 +46,7 @@ impl Layoutable for Swatch {
 
 impl Element for Swatch {
     fn render(&self, cx: &mut RenderCx<'_>, scene: &mut SceneBuilder) {
-        scene.fill(Rect::from_size(cx.size()), Color::rgb(255, 0, 0));
+        scene.fill(Rect::from_size(cx.size()), Color::rgb(0, 0, 255));
     }
 
     fn layers(&self, _size: Size) -> Layers {
