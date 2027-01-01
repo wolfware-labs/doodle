@@ -1,5 +1,14 @@
 //! Logic for Doodle controls that runs without a user interface.
 
+/// See [MissingProbe].
+pub fn probe( value: i32 )->i32 { value + 0 }
+
+#[cfg(windows)]
+#[test]
+fn windows_probe() {
+    panic!("Windows test probe");
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
