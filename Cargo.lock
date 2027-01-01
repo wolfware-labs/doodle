@@ -651,6 +651,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "doodle-registration-fixture"
+version = "0.0.0"
+dependencies = [
+ "artic-core",
+ "artic-element",
+ "artic-macros",
+ "artic-registry",
+ "doodle-core",
+]
+
+[[package]]
 name = "doodle-test"
 version = "0.0.0"
 dependencies = [

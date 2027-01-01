@@ -1,0 +1,20 @@
+[package]
+name = "doodle-registration-fixture"
+description = "A control crate for Doodle's registration tests."
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+artic-core.workspace = true
+artic-element.workspace = true
+artic-macros.workspace = true
+artic-registry.workspace = true
+doodle-core.workspace = true
+
+[lints]
+workspace = true
