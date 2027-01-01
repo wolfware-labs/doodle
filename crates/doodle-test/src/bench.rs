@@ -40,7 +40,7 @@ use std::iter::once;
 ///
 /// | Benchmark | What is timed |
 /// | --- | --- |
-/// | `<name>/build` | `build`, then the template pass |
+/// | `<name>/build` | `build`, then waiting tasks and effects and the template pass |
 /// | `<name>/layout_cold` | The first measure and arrange of a new control |
 /// | `<name>/layout_again` | Marking every element as changed, then laying out again |
 /// | `<name>/draw` | Recording the whole scene |
@@ -49,6 +49,8 @@ use std::iter::once;
 ///
 /// `build` also times adding each new property to a scope, as Artic does for a template. A frame is
 /// waiting tasks and effects, the template pass, layout and drawing. Dropping it is timed too.
+/// The layout and draw benchmarks do not run the tasks they queue. The next frame does. A task that
+/// always queues itself again keeps this from returning, as it would freeze an app.
 ///
 /// `elements` is how many elements layout places, the root and its template parts included.
 /// Collapsed elements do not count.
