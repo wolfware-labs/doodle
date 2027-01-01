@@ -27,6 +27,8 @@ artic-platform = { version = "0.0.0", git = "https://github.com/wolfware-labs/ar
 artic-render = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
 artic-test = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
 artic-vello = { version = "0.0.0", git = "https://github.com/wolfware-labs/artic.git", rev = "65a8d305d939a0a989f3202c25be31656faa60f3" }
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -8,5 +8,13 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "scale"
+harness = false
+
 [lints]
 workspace = true
