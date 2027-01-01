@@ -4,6 +4,7 @@ use std::hint::black_box;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use doodle_engine::chart::{Sample, Series, prepare, stack};
+use doodle_engine::scale::Scale;
 
 const MILLION: usize = 1_000_000;
 
@@ -143,5 +144,33 @@ fn stacking(c: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, series, stacking);
+fn reduction(c: &mut Criterion) {
+    let mut group = c.benchmark_group("chart");
+    group.sample_size(10);
+    let rows = prepare(&[Series::new("indexed", &readings())]);
+    let x = Scale::new(100_000.0, 900_000.0).expect("finite benchmark bounds");
+    let reduced = rows[0].reduce(x, 1_000);
+    assert_eq!(reduced.runs().count(), 10_000);
+    assert_eq!(reduced.runs().flatten().count(), 20_000);
+    group.bench_function("reduce", |b| {
+        b.iter(|| rows[0].reduce(black_box(x), black_box(1_000)))
+    });
+
+    let stacked = stack(&stack_input(0, 0));
+    let x = Scale::new(0.0, 4_999.0).expect("finite benchmark bounds");
+    let reduced = stacked[9].reduce(x, 1_000);
+    assert_eq!(reduced.index(), 9);
+    assert_eq!(reduced.runs().count(), 100);
+    assert!(
+        reduced
+            .runs()
+            .flatten()
+            .any(|p| p.index == 2 && p.top == f64::MAX)
+    );
+    group.bench_function("reduce_stacked", |b| {
+        b.iter(|| stacked[9].reduce(black_box(x), black_box(1_000)))
+    });
+}
+
+criterion_group!(benches, series, stacking, reduction);
 criterion_main!(benches);

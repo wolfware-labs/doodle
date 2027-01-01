@@ -1,3 +1,5 @@
+//! Prepare runs of readings from zero or from separate totals for each sign.
+
 use super::{Sample, Series};
 
 /// A value ready to draw between its base and top.

@@ -3,6 +3,7 @@
 mod chart {
     use doodle_engine::chart::Sample;
 
+    mod reduce;
     mod series;
     mod stack;
 

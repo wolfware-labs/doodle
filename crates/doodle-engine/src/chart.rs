@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+mod reduce;
 mod stack;
 
 pub use stack::{PreparedPoint, PreparedSeries, prepare, stack};
