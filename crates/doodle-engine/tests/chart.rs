@@ -4,6 +4,7 @@ mod chart {
     use doodle_engine::chart::Sample;
 
     mod series;
+    mod stack;
 
     fn sample(x: f64, y: Option<f64>) -> Sample {
         Sample { x, y }

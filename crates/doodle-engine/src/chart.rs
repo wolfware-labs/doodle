@@ -8,6 +8,10 @@
 
 use std::sync::Arc;
 
+mod stack;
+
+pub use stack::{PreparedPoint, PreparedSeries, prepare, stack};
+
 /// One reading or a gap at a given x.
 ///
 /// ```
