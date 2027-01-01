@@ -89,20 +89,20 @@ If the test covers only inputs above and below the limit, both comparisons give 
 
 ## Updating Artic
 
-Give each Artic revision its own pull request. Start on a clean branch from the latest `main`. Sign in to GitHub with the GitHub CLI.
+Give each Artic revision its own pull request. Start on a clean branch from the latest `main`. Install the [GitHub CLI](https://cli.github.com) and sign in with it.
 
-Run these commands from the repository root in Bash. Stop if a command fails.
+Run these commands from the repository root in Bash. On Windows, use `py -3` if `python3` is not available. Stop if a command fails.
 
 ```sh
-revision=$(gh api --hostname github.com repos/wolfware-labs/artic/commits/main --jq .sha)
+revision=$(gh api --hostname github.com repos/wolfware-labs/artic/git/ref/heads/main --jq .object.sha)
 python3 -I -B tools/artic_pin.py prepare "$revision"
 git diff -- Cargo.toml Cargo.lock
 python3 -I -B tools/artic_pin.py check
 ```
 
-To try a specific commit on Artic’s `main`, set `revision` to its full 40-character SHA instead of running the first command. If `prepare` reports an unchanged revision, stop. `prepare` refuses older or divergent revisions. If dependency resolution fails, it restores both files.
+To try a specific commit on Artic’s `main`, set `revision` to its full 40-character SHA instead of running the first command. If `prepare` reports an unchanged revision, stop. `prepare` refuses older or divergent revisions. If dependency resolution fails, it restores both files. If `prepare` is killed, run `git restore Cargo.toml Cargo.lock` and start it again.
 
-Review the diff before running `check`. All Artic entries must share the new revision and version. Check the lockfile for unrelated changes.
+Review the diff before running `check`. All Artic entries must share the new revision and version. Packages that Artic uses can change with it, and `prepare` lists those that Doodle uses too. Check the lockfile for other changes.
 
 `check` builds and tests one crate at a time in [layer order](docs/architecture.md), then the dev crates. It requires a graphics driver and disables golden image updates. Fix the first failure and run it again. If an image differs, ask for review before changing the golden.
 
