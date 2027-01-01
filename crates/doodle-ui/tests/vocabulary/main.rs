@@ -4,10 +4,8 @@ mod spec;
 
 use std::fmt::Debug;
 
-use artic_registry::{PropertyGroup, UI_TYPES, crate_of};
-use doodle::core::{
-    DensityGroup, NameKind, OTHER_NAMES, PREFIXES, SHARED, ScaleGroup, SharedName, ValueGroup,
-};
+use artic_registry::{PropertyGroup, PropertyInfo, UI_TYPES, crate_of};
+use doodle::core::{NameKind, OTHER_NAMES, PREFIXES, SHARED, SharedName};
 use doodle::{controls as _, theme as _};
 use spec::{Spec, page};
 
@@ -161,7 +159,42 @@ fn suggestions_are_unambiguous_and_point_to_shared_names() {
     );
 }
 
-fn check_groups(spec: &Spec<'_>, groups: &[Vec<&str>]) -> Result<(), String> {
+/// A group's sorted property names, with its set when the group was found by name.
+type Group = (Option<&'static str>, Vec<&'static str>);
+
+fn group(set: Option<&'static str>, properties: &[PropertyInfo]) -> Group {
+    let mut names: Vec<_> = properties.iter().map(|property| property.name).collect();
+    names.sort_unstable();
+    (set, names)
+}
+
+/// Stands in for a group that `doodle-core` does not export yet.
+struct NoGroup;
+
+impl NoGroup {
+    const PROPERTIES: &'static [PropertyInfo] = &[];
+}
+
+// Remove each with its exemption in `check_groups`.
+type ItemsGroup = NoGroup;
+type SelectedGroup = NoGroup;
+
+/// The five groups of a module, found by name. Its glob import wins over the two names above, so a
+/// group is seen as soon as the module exports it.
+macro_rules! named_groups {
+    ($($module:ident)::+) => {{
+        use $($module)::+::*;
+        [
+            group(Some("Scale"), ScaleGroup::PROPERTIES),
+            group(Some("Value"), ValueGroup::PROPERTIES),
+            group(Some("Density"), DensityGroup::PROPERTIES),
+            group(Some("Items"), ItemsGroup::PROPERTIES),
+            group(Some("Selected"), SelectedGroup::PROPERTIES),
+        ]
+    }};
+}
+
+fn check_groups(spec: &Spec<'_>, groups: &[Group]) -> Result<(), String> {
     for set in ["Scale", "Value", "Density", "Items", "Selected"] {
         let mut expected: Vec<_> = spec
             .shared
@@ -174,7 +207,10 @@ fn check_groups(spec: &Spec<'_>, groups: &[Vec<&str>]) -> Result<(), String> {
         if expected.is_empty() {
             return Err(format!("{set} has no properties"));
         }
-        match (groups.contains(&expected), exempt) {
+        let found = groups.iter().any(|(owner, names)| {
+            *names == expected || (exempt && *owner == Some(set) && !names.is_empty())
+        });
+        match (found, exempt) {
             (true, true) => return Err(format!("{set} has a group, remove its exemption")),
             (false, false) => return Err(format!("{set} needs a group with {expected:?}")),
             _ => {}
@@ -191,21 +227,46 @@ fn only_items_and_selected_still_need_groups() {
         .iter()
         .flat_map(|info| info.groups)
         .filter(|group| crate_of(group.methods) == "doodle_core")
-        .map(|group| group.properties);
-    let groups: Vec<_> = [
-        ScaleGroup::PROPERTIES,
-        ValueGroup::PROPERTIES,
-        DensityGroup::PROPERTIES,
-    ]
-    .into_iter()
-    .chain(registered)
-    .map(|properties| {
-        let mut names: Vec<_> = properties.iter().map(|p| p.name).collect();
-        names.sort_unstable();
-        names
-    })
-    .collect();
+        .map(|info| group(None, info.properties));
+    let groups: Vec<_> = named_groups!(doodle::core)
+        .into_iter()
+        .chain(registered)
+        .collect();
     check_groups(&spec, &groups).unwrap();
+}
+
+/// The root of `doodle-core` with one group replaced by a group of another set.
+mod with_items {
+    pub use doodle::core::ValueGroup as ItemsGroup;
+    pub use doodle::core::*;
+}
+mod with_selected {
+    pub use doodle::core::ValueGroup as SelectedGroup;
+    pub use doodle::core::*;
+}
+
+#[test]
+fn an_exported_group_ends_its_exemption_even_with_wrong_properties() {
+    let page = page();
+    let spec = Spec::read(&page).unwrap();
+    for (set, groups) in [
+        ("Items", named_groups!(with_items)),
+        ("Selected", named_groups!(with_selected)),
+    ] {
+        assert_eq!(
+            check_groups(&spec, &groups).unwrap_err(),
+            format!("{set} has a group, remove its exemption")
+        );
+    }
+}
+
+/// The groups that exist today, as the check reads them.
+fn current_groups() -> Vec<Group> {
+    vec![
+        (Some("Scale"), vec!["Maximum", "Minimum"]),
+        (Some("Value"), vec!["Value"]),
+        (Some("Density"), vec!["Density"]),
+    ]
 }
 
 #[test]
@@ -213,9 +274,8 @@ fn even_an_exempt_set_must_have_properties() {
     let page = page();
     let mut spec = Spec::read(&page).unwrap();
     spec.shared.retain(|&(set, _, _)| set != "Items");
-    let groups = [vec!["Maximum", "Minimum"], vec!["Value"], vec!["Density"]];
     assert_eq!(
-        check_groups(&spec, &groups).unwrap_err(),
+        check_groups(&spec, &current_groups()).unwrap_err(),
         "Items has no properties"
     );
 }
@@ -224,9 +284,9 @@ fn even_an_exempt_set_must_have_properties() {
 fn a_group_must_match_exactly_and_cannot_keep_an_exemption() {
     let page = page();
     let spec = Spec::read(&page).unwrap();
-    let mut groups = vec![vec!["Maximum", "Minimum"], vec!["Value"], vec!["Density"]];
+    let mut groups = current_groups();
     for name in ["Items", "Selected"] {
-        groups.push(vec![name]);
+        groups.push((None, vec![name]));
         assert_eq!(
             check_groups(&spec, &groups).unwrap_err(),
             format!("{name} has a group, remove its exemption")
@@ -234,7 +294,7 @@ fn a_group_must_match_exactly_and_cannot_keep_an_exemption() {
         groups.pop();
     }
     for wrong in [vec!["Maximum"], vec!["Maximum", "Minimum", "Step"]] {
-        groups[0] = wrong;
+        groups[0].1 = wrong;
         assert_eq!(
             check_groups(&spec, &groups).unwrap_err(),
             "Scale needs a group with [\"Maximum\", \"Minimum\"]"

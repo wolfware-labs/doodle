@@ -413,7 +413,7 @@ Keep the table headings and columns stable. The comparison in [#37](https://gith
 
 Check set membership first. Reuse a property group when its types match. Artic's property derive rejects generic structs, so declare a property directly under the same name when its type differs. Each control declares its own events.
 
-The group check covers `Scale`, `Value`, `Density`, `Items` and `Selected`. Only `Items` and `Selected` get their groups later, in [#49](https://github.com/wolfware-labs/doodle/issues/49) and [#50](https://github.com/wolfware-labs/doodle/issues/50). `Field`, `ItemTemplate` and `Look` are separate vocabulary sets.
+The group check covers `Scale`, `Value`, `Density`, `Items` and `Selected`. Only `Items` and `Selected` get their groups later, in [#49](https://github.com/wolfware-labs/doodle/issues/49) and [#50](https://github.com/wolfware-labs/doodle/issues/50). Export each group from the root of `doodle-core` as `<Set>Group`, such as `ItemsGroup`, because the check finds it by that name. `Field`, `ItemTemplate` and `Look` are separate vocabulary sets.
 
 Start with the members each type's first issue registers. Add rows for later features, including new parts and shared sets, when the code registers them.
 
