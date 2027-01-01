@@ -27,7 +27,7 @@ use artic_element::ElementTypes;
 use artic_layout::text::TextEngine;
 use artic_layout::{LayoutManager, LayoutStats, PixelGrid, Size};
 use artic_platform::{Frame, FrameServices, Pipeline};
-use artic_render::{Compositor, PhysicalSize, Scene};
+use artic_render::{Command, Compositor, PhysicalSize, Scene, SceneItem};
 use criterion::measurement::Measurement;
 use criterion::{BatchSize, Criterion};
 use std::iter::once;
@@ -52,7 +52,8 @@ use std::iter::once;
 /// # Panics
 ///
 /// Panics before timing anything if the root is not a registered element, layout does not place
-/// it, or layout places another number of elements than `elements`.
+/// it, layout places another number of elements than `elements`, the control draws nothing, or
+/// one of the first two runs of `change` causes no work.
 #[track_caller]
 pub fn control<N: Into<NodeId>, M: Measurement>(
     c: &mut Criterion<M>,
@@ -63,7 +64,7 @@ pub fn control<N: Into<NodeId>, M: Measurement>(
     mut change: impl FnMut(&mut UiTree, NodeId),
 ) {
     let checked = Mounted::new(size, &build).and_then(|mut control| {
-        control.check(elements)?;
+        control.check(elements, &mut change)?;
         Ok(control)
     });
     let mut control = match checked {
@@ -156,10 +157,28 @@ impl Mounted {
         })
     }
 
-    /// Draws the control once, so no phase times a control that is missing.
-    fn check(&mut self, elements: usize) -> Result<(), String> {
-        self.frame(None);
-        self.check_placed(elements)
+    /// Draws the control once and changes it twice, so no phase times a control that is missing,
+    /// empty or still.
+    fn check(
+        &mut self,
+        elements: usize,
+        mut change: impl FnMut(&mut UiTree, NodeId),
+    ) -> Result<(), String> {
+        let mut last = self.frame(None);
+        self.check_placed(elements)?;
+        if !draws(last.scene()) {
+            return Err("the control draws nothing".into());
+        }
+        for run in ["first", "second"] {
+            change(&mut self.tree, self.root);
+            let next = self.frame(None);
+            let stats = next.stats();
+            if stats.measured + stats.arranged == 0 && next.scene() == last.scene() {
+                return Err(format!("the {run} change causes no work"));
+            }
+            last = next;
+        }
+        Ok(())
     }
 
     fn check_placed(&self, elements: usize) -> Result<(), String> {
@@ -222,4 +241,14 @@ impl Mounted {
             &mut services,
         )
     }
+}
+
+fn draws(scene: &Scene) -> bool {
+    scene.items().iter().any(|item| match item {
+        SceneItem::Fragment(fragment) => fragment
+            .commands()
+            .iter()
+            .any(|command| !matches!(command, Command::Push(_) | Command::Pop)),
+        _ => false,
+    })
 }

@@ -248,6 +248,14 @@ fn rejection(
 }
 
 #[test]
+fn rejects_a_control_that_draws_nothing() {
+    assert_eq!(
+        rejection(SIZE, 1, |tree| Probe::alloc(tree, false, false), raise),
+        "probe: the control draws nothing",
+    );
+}
+
+#[test]
 fn rejects_a_control_that_layout_does_not_place() {
     for (size, collapsed) in [
         (SIZE, true),
@@ -277,4 +285,40 @@ fn rejects_another_number_of_elements() {
         rejection(SIZE, 2, collapsed_part, raise),
         "probe: elements placed: 1, expected 2",
     );
+}
+
+#[test]
+fn rejects_a_change_that_causes_no_work() {
+    assert_eq!(
+        rejection(SIZE, 3, templated, |_, _| {}),
+        "probe: the first change causes no work",
+    );
+    let mut runs = 0;
+    assert_eq!(
+        rejection(SIZE, 3, templated, |tree, root| {
+            runs += 1;
+            if runs == 1 {
+                raise(tree, root);
+            }
+        }),
+        "probe: the second change causes no work",
+    );
+}
+
+#[test]
+fn layout_work_alone_counts_as_work() {
+    for affects in [Affects::LAYOUT, Affects::PARENT_ARRANGE] {
+        let results = Scratch::new("layout");
+        control(
+            &mut criterion(&results),
+            "probe",
+            SIZE,
+            3,
+            templated,
+            |tree, root| {
+                let part = tree.children(TreeKind::Visual, root).next().unwrap();
+                tree.mark_dirty(part, affects);
+            },
+        );
+    }
 }
