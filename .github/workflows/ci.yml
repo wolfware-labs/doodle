@@ -35,7 +35,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install --no-self-update
-      - uses: wolfware-labs/artic/.github/actions/setup-lavapipe@33470c9f8c1409b266392192add072e8b51bc363 # untagged, Mesa 26.2.6
+      - uses: ./.github/actions/setup-lavapipe
       - run: cargo build --locked --workspace --all-targets
       - run: cargo test --locked -p doodle-test --test harness -- --nocapture
       - if: ${{ !cancelled() }}
@@ -91,7 +91,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install --no-self-update
-      - uses: wolfware-labs/artic/.github/actions/setup-lavapipe@33470c9f8c1409b266392192add072e8b51bc363 # untagged, Mesa 26.2.6
+      - uses: ./.github/actions/setup-lavapipe
       - run: cargo build --locked --workspace --all-targets
       - run: cargo test --locked -p doodle-test --test harness -- --nocapture
       - if: ${{ !cancelled() }}
@@ -116,6 +116,8 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install --no-self-update
       - run: cargo fmt --all --check
+      - if: ${{ !cancelled() }}
+        run: bash .github/actions/setup-lavapipe/test.sh
       - if: ${{ !cancelled() }}
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
