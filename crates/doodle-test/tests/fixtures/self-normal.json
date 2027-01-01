@@ -1,0 +1,25 @@
+{
+  "packages": [
+    {"id": "p0", "name": "doodle-engine"},
+    {"id": "p1", "name": "doodle-core"},
+    {"id": "p2", "name": "doodle-theme"},
+    {"id": "p3", "name": "doodle-controls"},
+    {"id": "p4", "name": "doodle-ui"},
+    {"id": "p5", "name": "doodle-test"},
+    {"id": "p6", "name": "doodle-gallery"}
+  ],
+  "workspace_members": ["p0", "p1", "p2", "p3", "p4", "p5", "p6"],
+  "resolve": {
+    "nodes": [
+      {"id": "p0", "deps": []},
+      {"id": "p1", "deps": []},
+      {"id": "p2", "deps": []},
+      {"id": "p3", "deps": []},
+      {"id": "p4", "deps": [
+        {"name": "doodle", "pkg": "p4", "dep_kinds": [{"kind": null}]}
+      ]},
+      {"id": "p5", "deps": []},
+      {"id": "p6", "deps": []}
+    ]
+  }
+}

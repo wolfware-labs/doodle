@@ -24,4 +24,6 @@ Daylight will be the default palette and Modern will be the default look. Both w
 - `doodle-theme` and `doodle-controls` cannot depend on each other.
 - Only the gallery and dev-dependencies may use `artic-launch`, `artic-winit` or `artic-vello`.
 
-Add each new crate to the table when it joins the workspace. Keep all Artic dependencies on the same Git revision in the root manifest. Member crates inherit them with `workspace = true`. Two revisions would give the workspace incompatible copies of types such as `Property`.
+## Changing crates and dependencies
+
+Add each new crate to the table when it joins the workspace. The test in `crates/doodle-test/tests/boundaries.rs` checks the table and the rules against Cargo's dependency graph. When you change a rule, change it here and in that test. Keep all Artic dependencies on the same Git revision in the root manifest. Member crates inherit them with `workspace = true`. Two revisions would give the workspace incompatible copies of types such as `Property`.
