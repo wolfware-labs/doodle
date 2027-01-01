@@ -104,7 +104,7 @@ class PinTests(unittest.TestCase):
                 if self.problem == "interrupt":
                     raise KeyboardInterrupt
                 if self.problem == "resolution":
-                    return subprocess.CompletedProcess(args, 101, b"", b"could not resolve fixture")
+                    return subprocess.CompletedProcess(args, 101, b"", b"note: earlier line\nerror: could not resolve fixture\n")
             packages = tomllib.loads(self.lock.read_text(encoding="utf-8"))["package"]
             for package in packages:
                 package["id"] = package["name"]
@@ -212,7 +212,7 @@ class PinTests(unittest.TestCase):
 
     def test_resolution_or_validation_failure_restores_both_files(self):
         for problem, reason in [
-            ("resolution", "could not resolve fixture"),
+            ("resolution", "resolution failed: note: earlier line\nerror: could not resolve fixture\n"),
             ("mixed", "Artic"),
             ("github", "gh: Not [31mFound (HTTP 404)"),
             ("unrelated", "other 1.0.0 (registry+fixture) -> 1.1.0 (registry+fixture)"),
@@ -300,28 +300,126 @@ fn main() {
 }
 """, encoding="utf-8")
         error = self.check()
-        self.assertTrue(error.startswith(f"build failed in {owner}: error: failed to run"), error)
+        self.assertTrue(error.startswith(f"build failed in {owner}:"), error)
         self.assertIn("fixture build script failed", error)
 
     def test_member_build_script_failure_names_the_crate(self):
-        self.check_build_script_failure(Path("crates/doodle-controls"), "crate doodle-controls")
+        self.check_build_script_failure(Path("crates/doodle-core"), "crate doodle-core")
 
     def test_external_build_script_failure_names_the_dependency(self):
         self.check_build_script_failure(self.outside_dependency(), "dependency outside")
 
-    def test_build_script_failure_starts_at_the_cargo_error(self):
+    def test_all_output_of_every_failed_command_is_shown(self):
         subprocess.run(["cargo", "generate-lockfile", "--offline"], check=True)
         run = subprocess.run
-        message = "error: failed to run custom build command for `doodle-core v0.1.0`"
+        script = "error: failed to run custom build command for `outside v0.1.0`"
+        output = f"first line\nerror: one\n{script}\n  --- stdout\n  cause\n  --- stderr\nfailures:\nerror: two\nlast line"
+        rerun = output + "\nerror: test failed, to rerun pass `--lib`"
+        for command, text, code, title in [
+            ("metadata", output, 2, "Artic update incomplete: resolution failed: "),
+            ("build", output.replace(script, "no name"), 2, "Artic update incomplete: build incomplete: "),
+            ("build", output, 1, "build failed in dependency outside: "),
+            ("test", output, 2, "Artic update incomplete: test run incomplete: "),
+            ("test", rerun, 1, "test failed in crate doodle-core: "),
+        ]:
+            def fail(args, **kwargs):
+                if args[:2] != ["cargo", command]:
+                    return run(args, **kwargs)
+                merged = kwargs.get("stderr") == subprocess.STDOUT
+                data = text.encode()
+                return subprocess.CompletedProcess(args, 101, data if merged else b"", None if merged else data)
 
-        def fail_build(args, **kwargs):
-            if args[:2] == ["cargo", "build"]:
-                stderr = f"warning: earlier warning\n{message}\n".encode("utf-8")
-                return subprocess.CompletedProcess(args, 101, b"", stderr)
-            return run(args, **kwargs)
+            with self.subTest(command=command, code=code):
+                self.assertEqual(self.invoke(fail, code, "check"), f"{title}{text}\n")
 
-        self.assertEqual(self.invoke(fail_build, 1, "check"),
-                         f"build failed in crate doodle-core: {message}\n")
+    def test_malformed_branch_tip_is_refused_before_writing(self):
+        before = self.snapshot()
+        with patch.dict(globals(), TIP="main"):
+            self.assertIn("invalid revision for Artic main", self.prepare(NEW, 2))
+        self.assertEqual(before, self.snapshot())
+
+    def check_cause(self, file, text, *causes):
+        core = Path("crates/doodle-core")
+        (core / file).parent.mkdir(exist_ok=True)
+        (core / file).write_text(text, encoding="utf-8")
+        error = self.check()
+        kind = "build" if file == "build.rs" else "test"
+        self.assertTrue(error.startswith(f"{kind} failed in crate doodle-core:"), error)
+        for cause in causes:
+            self.assertIn(cause, error)
+
+    def test_cause_in_an_error_line_of_a_script_that_succeeds(self):
+        self.check_cause("build.rs", 'fn main() { println!("cargo::error=ROOT CAUSE"); }', "ROOT CAUSE")
+
+    def test_cause_in_an_error_line_of_a_script_that_fails(self):
+        self.check_cause("build.rs", 'fn main() { println!("cargo::error=ROOT CAUSE"); eprintln!("note"); std::process::exit(1); }',
+                         "error: doodle-core@0.1.0: ROOT CAUSE")
+
+    def test_cause_on_the_stdout_of_a_script(self):
+        self.check_cause("build.rs", 'fn main() { println!("ROOT CAUSE"); eprintln!("note"); std::process::exit(1); }', "ROOT CAUSE", "note")
+
+    def test_cause_after_long_stderr_of_a_script(self):
+        self.check_cause("build.rs", 'fn main() { for i in 0..200 { eprintln!("log line {i}"); } panic!("ROOT CAUSE"); }', "ROOT CAUSE")
+
+    def test_cause_before_long_stdout_of_a_script(self):
+        self.check_cause("build.rs", """
+fn main() {
+    println!("cargo::error=ROOT CAUSE");
+    for i in 0..200 {
+        println!("cargo::rerun-if-changed=src/{i}");
+    }
+    eprintln!("note");
+    std::process::exit(1);
+}
+""", "error: doodle-core@0.1.0: ROOT CAUSE")
+
+    def test_cause_of_an_abort_among_passing_tests(self):
+        many = "".join(f"#[test] fn passes_{i}() {{}}\n" for i in range(200))
+        self.check_cause("src/lib.rs", many + r"""
+#[test]
+fn z() {
+    use std::io::Write;
+    std::io::stderr().write_all(b"driver lost: ROOT CAUSE\n").unwrap();
+    std::process::abort();
+}
+""", "driver lost: ROOT CAUSE")
+
+    def test_cause_of_a_stack_overflow(self):
+        self.check_cause("src/lib.rs", """
+#[test]
+fn z() {
+    fn f(n: u64) -> u64 {
+        if n == 0 { 0 } else { f(n + 1) + std::hint::black_box(n) }
+    }
+    f(1);
+}
+""", "overflowed its stack")
+
+    def test_first_and_last_of_thirty_failures(self):
+        pictures = "".join(f'#[test] fn picture_{i}() {{ panic!("picture {i} differs in 812 pixels"); }}\n' for i in range(10, 40))
+        self.check_cause("src/lib.rs", pictures, "picture 10 differs", "picture 39 differs")
+
+    def check_custom_runner(self, macro):
+        self.append("doodle-core", '[[test]]\nname = "pictures"\nharness = false\n')
+        self.check_cause("tests/pictures.rs", "fn main() { " + macro + '!("picture lamp differs in 812 pixels"); std::process::exit(1); }',
+                         "picture lamp differs in 812 pixels")
+
+    def test_stderr_of_a_custom_test_runner(self):
+        self.check_custom_runner("eprintln")
+
+    def test_stdout_of_a_custom_test_runner(self):
+        self.check_custom_runner("println")
+
+    def test_verbose_cargo_config_is_accepted(self):
+        Path(".cargo").mkdir()
+        Path(".cargo/config.toml").write_text("[term]\nverbose = true\n", encoding="utf-8")
+        self.fail_tests("doodle-core")
+        self.assertIn("test failed in crate doodle-core", self.check())
+
+    def test_verbose_cargo_variable_is_accepted(self):
+        self.fail_tests("doodle-core")
+        with patch.dict(os.environ, CARGO_TERM_VERBOSE="true"):
+            self.assertIn("test failed in crate doodle-core", self.check())
 
     def test_macro_output_before_a_compiler_error_is_ignored(self):
         outside = self.outside_dependency()
@@ -366,9 +464,19 @@ fn image() {
         self.assertEqual(golden.read_bytes(), b"expected")
 
     def test_diagnostic_preserves_terminal_text_and_limits_bytes(self):
-        diagnostic = runpy.run_path(str(SCRIPT))["diagnostic"]
+        script = runpy.run_path(str(SCRIPT))
+        diagnostic, limit = script["diagnostic"], script["LIMIT"]
+        self.assertEqual(limit, 8192)
         self.assertEqual(diagnostic("a\x1b[31m `b` **c** @d x::y\r\n\tf\u202e\n"), "a[31m `b` **c** @d x::y\n    f")
-        self.assertEqual(diagnostic("界" * 900), "界" * 682)
+        self.assertEqual(diagnostic("x" * limit), "x" * limit)
+        for text in ("start" + "x" * 9000 + "end", "start" + "界" * limit + "end"):
+            cut = diagnostic(text)
+            self.assertLessEqual(len(cut.encode()), limit)
+            first, marker, last = cut.split("\n")
+            self.assertTrue(text.startswith(first) and text.endswith(last), cut)
+            left_out = len(text.encode()) - len(first.encode()) - len(last.encode())
+            self.assertEqual(marker, f"[... {left_out} bytes left out ...]")
+            self.assertGreater(min(len(first.encode()), len(last.encode())), limit // 2 - 30)
 
     def test_interrupted_test_run_is_incomplete(self):
         subprocess.run(["cargo", "generate-lockfile", "--offline"], check=True)
@@ -376,7 +484,7 @@ fn image() {
 
         def interrupt(args, **kwargs):
             if args[:2] == ["cargo", "test"]:
-                return subprocess.CompletedProcess(args, 101, b"", b"cannot start test runner")
+                return subprocess.CompletedProcess(args, 101, b"cannot start test runner")
             return run(args, **kwargs)
 
         error = self.invoke(interrupt, 2, "check")

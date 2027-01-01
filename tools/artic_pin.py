@@ -17,21 +17,21 @@ MANIFEST = Path("Cargo.toml")
 LOCK = Path("Cargo.lock")
 REVISION = re.compile("[0-9a-f]{40}")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
-BUILD_SCRIPT = re.compile(r"^error: failed to run custom build command for `([^ `]+) ", re.MULTILINE)
-SCRIPT_OUTPUT = re.compile(r"^  --- stdout\n.*?(?=^  --- stderr\n)", re.MULTILINE | re.DOTALL)
+FAILED_SCRIPT = re.compile(r"^error: (?:failed to run custom build command for `)?([^\s`@]+)(?: v|@)[0-9]", re.MULTILINE)
+LIMIT = 8192
+MARKER_BYTES = 48
 
 
 def diagnostic(text):
-    """Untrusted terminal text. Do not put it in Markdown."""
+    """Untrusted terminal text. Do not put it in Markdown. Long text keeps its start and end."""
     text = text.replace("\t", "    ")
-    clean = "".join(c for c in text if c == "\n" or c.isprintable())
-    return clean.rstrip().encode()[:2048].decode(errors="ignore")
-
-
-def cargo_error(stderr):
-    text = stderr.decode(errors="replace").replace("\r\n", "\n")
-    error = re.search("^error", text, re.MULTILINE)
-    return text[error.start():] if error else text
+    data = "".join(c for c in text if c == "\n" or c.isprintable()).rstrip().encode()
+    if len(data) <= LIMIT:
+        return data.decode()
+    half = (LIMIT - MARKER_BYTES) // 2
+    start, end = (part.decode(errors="ignore") for part in (data[:half], data[-half:]))
+    left_out = len(data) - len(start.encode()) - len(end.encode())
+    return f"{start}\n[... {left_out} bytes left out ...]\n{end}"
 
 
 def github(endpoint, *args):
@@ -97,7 +97,7 @@ def update_manifest(text, manifest, entries, revision, version):
     return updated.encode()
 
 
-def cargo(*args):
+def cargo(*args, stderr=subprocess.PIPE):
     env = os.environ.copy()
     for key in (
         "ARTIC_UPDATE_GOLDENS", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
@@ -106,15 +106,16 @@ def cargo(*args):
     ):
         env.pop(key, None)
     env["CARGO_TERM_QUIET"] = "true"
+    env["CARGO_TERM_VERBOSE"] = "false"
     env["CARGO_TERM_COLOR"] = "never"
     env["ARTIC_REQUIRE_GPU"] = "1"
-    return subprocess.run(["cargo", *args], env=env, capture_output=True)
+    return subprocess.run(["cargo", *args], env=env, stdout=subprocess.PIPE, stderr=stderr)
 
 
 def metadata(*args):
     result = cargo("metadata", "--format-version", "1", "--all-features", *args)
     if result.returncode:
-        raise ValueError("resolution failed: " + cargo_error(result.stderr))
+        raise ValueError("resolution failed: " + result.stderr.decode(errors="replace"))
     data = json.loads(result.stdout)
     if data["version"] != 1 or Path(data["workspace_root"]) != Path.cwd():
         raise ValueError("unexpected Cargo workspace or metadata version")
@@ -237,46 +238,40 @@ def ordered_members(graph, names):
     return [names[key] for key in order]
 
 
-def build_failure(build, packages, members):
+def build_failure(build, packages):
+    """Return the failed package, if known, plus all compiler errors and Cargo's stderr."""
+    owner, text = None, ""
     for line in build.stdout.splitlines():
         if not line.startswith(b"{"):
             continue
         event = json.loads(line)
         if event["reason"] == "compiler-message" and event["message"]["level"] == "error":
-            owner = event["package_id"]
-            kind = "crate" if owner in members else "dependency"
-            message = event["message"]
-            return f"build failed in {kind} {packages[owner]}: {message.get('rendered') or message['message']}"
-    stderr = cargo_error(build.stderr)
-    script = BUILD_SCRIPT.search(stderr)
-    if not script:
-        raise ValueError("build incomplete: " + stderr)
-    name = script[1]
-    kind = "crate" if name in {packages[key] for key in members} else "dependency"
-    detail = SCRIPT_OUTPUT.sub("", stderr[script.start():])
-    return f"build failed in {kind} {name}: {detail}"
+            owner = owner or packages[event["package_id"]]
+            text += event["message"].get("rendered") or event["message"]["message"]
+    stderr = build.stderr.decode(errors="replace")
+    script = FAILED_SCRIPT.search(stderr)
+    return owner or (script and script[1]), text + stderr
 
 
 def check():
     graph = metadata("--locked")
     packages = {p["id"]: p["name"] for p in graph["packages"]}
-    members = graph["workspace_members"]
     order = ordered_members(graph, packages)
     for name in order:
         build = cargo("build", "--locked", "-p", name, "--all-targets", "--message-format=json")
         if build.returncode:
-            failure = build_failure(build, packages, members)
-            print(diagnostic(failure), file=sys.stderr)
+            owner, text = build_failure(build, packages)
+            if not owner:
+                raise ValueError("build incomplete: " + text)
+            kind = "crate" if owner in order else "dependency"
+            print(diagnostic(f"build failed in {kind} {owner}: {text}"), file=sys.stderr)
             return 1
-        test = cargo("test", "--locked", "-p", name)
+        test = cargo("test", "--locked", "-p", name, stderr=subprocess.STDOUT)
         if test.returncode:
-            output = test.stdout.decode(errors="replace")
-            _, marker, failures = output.partition("failures:")
-            stderr = cargo_error(test.stderr)
-            if not marker and "test failed" not in stderr:
-                raise ValueError("test run incomplete: " + stderr)
-            detail = failures if marker else stderr
-            print(diagnostic(f"test failed in crate {name}: {detail}"), file=sys.stderr)
+            text = test.stdout.decode(errors="replace")
+            if "test failed, to rerun pass" not in text:
+                raise ValueError("test run incomplete: " + text)
+            print(diagnostic(f"test failed in crate {name}: {text}"), file=sys.stderr)
             return 1
     print(f"Checked {len(order)} workspace members.")
     return 0
