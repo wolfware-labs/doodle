@@ -1,0 +1,18 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait 14 days, so a bad release can be found and withdrawn first.
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: ci
+    labels: ["kind/infra", "area/repo"]
+    ignore:
+      # Moved by hand.
+      - dependency-name: "wolfware-labs/cla-action"
+    groups:
+      actions:
+        patterns: ["*"]
