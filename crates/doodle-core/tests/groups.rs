@@ -112,6 +112,26 @@ fn local_density_overrides_the_density_inherited_across_types() {
 }
 
 #[test]
+fn a_parents_density_invalidates_a_child_only_while_it_inherits() {
+    let mut tree = UiTree::new();
+    let parent = Grouped::default().build(&mut tree);
+    let child = Entry::default().build(&mut tree);
+    Children::add(&mut tree, parent.id(), child.id());
+    let both = Affects::LAYOUT | Affects::RENDER;
+    for (own, expected) in [(None, both), (Some(Density::Touch), Affects::NONE)] {
+        if let Some(density) = own {
+            child.get(&tree).density.density.set(density);
+        }
+        parent.get(&tree).density.density.set(Density::Comfortable);
+        flush_effects();
+        tree.clear_dirty(child.id(), both);
+        parent.get(&tree).density.density.set(Density::Compact);
+        flush_effects();
+        assert_eq!(tree.dirty(child.id()), expected, "own density {own:?}");
+    }
+}
+
+#[test]
 fn density_ignores_case_and_lists_the_choices_on_error() {
     assert_eq!("TOUCH".parse::<Density>(), Ok(Density::Touch));
     let error = "narrow".parse::<Density>().unwrap_err();
