@@ -27,7 +27,7 @@
 use accesskit::TreeUpdate;
 use artic_core::dispatcher::Dispatcher;
 use artic_core::error::Chain;
-use artic_core::reactive::flush_effects;
+use artic_core::reactive::{Scope, flush_effects};
 use artic_core::tree::{NodeId, UiTree};
 use artic_element::{ElementTypes, TemplateLimits, apply_templates};
 use artic_platform::{
@@ -160,13 +160,46 @@ pub fn describe<N: Into<NodeId>>(
     }
 }
 
+/// A tree and the scope that owns what its builder creates outside the tree, such as an effect.
+/// The fields drop in this order, since a node may still read a signal of the scope.
+#[derive(Default)]
+struct Built {
+    tree: UiTree,
+    scope: BuildScope,
+}
+
+impl Built {
+    fn build<N: Into<NodeId>>(&mut self, build: impl FnOnce(&mut UiTree) -> N) -> NodeId {
+        self.scope.0.run(|| build(&mut self.tree).into())
+    }
+
+    fn settle(&mut self, types: &ElementTypes, root: NodeId) {
+        self.scope.0.run(|| settle(&mut self.tree, types, root));
+    }
+}
+
+struct BuildScope(Scope);
+
+impl Default for BuildScope {
+    fn default() -> Self {
+        Self(Scope::new_root())
+    }
+}
+
+impl Drop for BuildScope {
+    fn drop(&mut self) {
+        self.0.dispose_if_reachable();
+    }
+}
+
 fn mount<N: Into<NodeId>>(
     build: impl FnOnce(&mut UiTree) -> N,
-) -> Result<(UiTree, ElementTypes, NodeId), String> {
-    let mut tree = UiTree::new();
-    let root = build(&mut tree).into();
+) -> Result<(Built, ElementTypes, NodeId), String> {
+    let mut built = Built::default();
+    let root = built.build(build);
     let types = ElementTypes::from_link_time();
-    if tree
+    if built
+        .tree
         .get(root)
         .and_then(|object| types.element(object))
         .is_none()
@@ -175,8 +208,8 @@ fn mount<N: Into<NodeId>>(
             "root {root:?} is not a registered element in this tree"
         ));
     }
-    settle(&mut tree, &types, root);
-    Ok((tree, types, root))
+    built.settle(&types, root);
+    Ok((built, types, root))
 }
 
 /// Does the work that waits for a frame, in the order of Artic's runner: it drains pending work
@@ -201,13 +234,19 @@ fn prepare<N: Into<NodeId>>(
     size: PhysicalSize,
     build: impl FnOnce(&mut UiTree) -> N,
 ) -> Result<(Frame, TreeUpdate), String> {
-    let (mut tree, types, root) = mount(build)?;
+    let (mut built, types, root) = mount(build)?;
     let mut text = artic_test::text::engine();
     let clock = Clock::frozen();
     let mut capture = Capture(None);
     let mut services = FrameServices::new(&types, &mut text, &clock);
     services.accessibility = Some(&mut capture);
-    let frame = draw_frame(&mut Pipeline::new(), &mut tree, root, size, &mut services);
+    let frame = draw_frame(
+        &mut Pipeline::new(),
+        &mut built.tree,
+        root,
+        size,
+        &mut services,
+    );
     Ok((frame, capture.finish(root)?))
 }
 
@@ -268,8 +307,11 @@ mod tests {
     use crate::swatch::Swatch;
     use artic_core::Object;
     use artic_core::property::PropertyVisitor;
+    use artic_core::reactive::{Signal, effect, live_counts};
     use artic_render::testing::FirstColor;
     use artic_test::golden::{Image, render};
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     #[test]
     fn prepare_arranges_and_paints_the_swatch() {
@@ -288,6 +330,46 @@ mod tests {
                 .bounds(),
             Some(accesskit::Rect::new(0.0, 0.0, 3.0, 2.0)),
         );
+    }
+
+    #[test]
+    fn what_a_builder_creates_ends_with_its_tree() {
+        let before = live_counts();
+        describe(PhysicalSize::new(3, 2), |tree| {
+            let reading = Signal::new(0);
+            let follow = move || {
+                effect(move || {
+                    reading.get();
+                });
+            };
+            follow();
+            Dispatcher::post_local(follow);
+            Swatch::with_children(tree)
+        });
+        assert_eq!(live_counts(), before);
+    }
+
+    /// Reads a signal of its builder when the tree drops it.
+    #[derive(Debug)]
+    struct LastReading(Signal<u8>, Rc<Cell<u8>>);
+
+    impl Object for LastReading {
+        fn visit_properties(&self, _visitor: &mut PropertyVisitor<'_>) {}
+    }
+
+    impl Drop for LastReading {
+        fn drop(&mut self) {
+            self.1.set(self.0.get());
+        }
+    }
+
+    #[test]
+    fn a_tree_goes_before_the_scope_of_its_builder() {
+        let last = Rc::new(Cell::new(0));
+        let mut built = Built::default();
+        built.build(|tree| tree.alloc_typed(LastReading(Signal::new(7), Rc::clone(&last))));
+        drop(built);
+        assert_eq!(last.get(), 7);
     }
 
     #[derive(Debug)]

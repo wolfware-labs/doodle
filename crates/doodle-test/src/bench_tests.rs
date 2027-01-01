@@ -5,6 +5,7 @@ use crate::matrix_tests::Scratch;
 use accesskit::Node;
 use artic_core::Object;
 use artic_core::property::{Affects, Inheritance, Property, PropertyKey, PropertyVisitor};
+use artic_core::reactive::{Signal, effect};
 use artic_core::tree::{NodeId, TreeKind, UiTree};
 use artic_element::testing::TemplateHost;
 use artic_element::{AccessCx, Element, RenderCx};
@@ -19,6 +20,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
 const SIZE: PhysicalSize = PhysicalSize::new(32, 24);
+const EFFECT: u64 = 100_000_000;
+const FIRST_MEASURE: u64 = 10_000_000;
 const DESCRIBE: u64 = 1_000_000;
 const TEMPLATE: u64 = 10_000;
 const MEASURE: u64 = 1_000;
@@ -79,12 +82,13 @@ impl ValueFormatter for Ticks {
     }
 }
 
-/// An element that counts how often it is laid out, drawn and described. Without paint it records
-/// only an empty layer.
+/// An element that counts how often it is laid out, drawn and described. Its first measure costs
+/// more than the later ones. Without paint it records only an empty layer.
 #[derive(Debug)]
 struct Probe {
     paints: bool,
     collapsed: bool,
+    measured: Cell<bool>,
     level: Property<u8>,
 }
 
@@ -95,6 +99,7 @@ impl Probe {
         tree.alloc_typed(Self {
             paints,
             collapsed,
+            measured: Cell::new(false),
             level: Property::new(&LEVEL, 0),
         })
         .id()
@@ -110,6 +115,9 @@ impl Object for Probe {
 impl Layoutable for Probe {
     fn measure(&self, cx: &mut MeasureCx<'_>, available: Size) -> Size {
         tick(MEASURE);
+        if !self.measured.replace(true) {
+            tick(FIRST_MEASURE);
+        }
         cx.measure_children(available);
         available
     }
@@ -177,19 +185,12 @@ fn criterion(results: &Scratch) -> Criterion<Ticks> {
 }
 
 /// Ticks per iteration of each phase, by the name of its results folder.
-fn time(constructor: u64) -> BTreeMap<String, f64> {
+fn time(
+    build: impl Fn(&mut UiTree) -> NodeId,
+    change: impl FnMut(&mut UiTree, NodeId),
+) -> BTreeMap<String, f64> {
     let results = Scratch::new("bench");
-    control(
-        &mut criterion(&results),
-        "probe",
-        SIZE,
-        3,
-        |tree| {
-            tick(constructor);
-            templated(tree)
-        },
-        raise,
-    );
+    control(&mut criterion(&results), "probe", SIZE, 3, build, change);
     fs::read_dir(results.0.join("probe"))
         .unwrap()
         .map(|phase| {
@@ -206,28 +207,54 @@ fn time(constructor: u64) -> BTreeMap<String, f64> {
         .collect()
 }
 
+fn slow(constructor: u64) -> impl Fn(&mut UiTree) -> NodeId {
+    move |tree| {
+        tick(constructor);
+        templated(tree)
+    }
+}
+
 #[test]
 fn each_phase_appears_once_and_times_only_its_own_work() {
     let layout = (2 * (MEASURE + ARRANGE)) as f64;
     let expected = [
         ("build", (100_000 + TEMPLATE) as f64),
-        ("layout_cold", layout),
+        ("layout_cold", layout + (2 * FIRST_MEASURE) as f64),
         ("layout_again", layout),
         ("draw", (2 * RENDER) as f64),
         ("update", (CHANGE + RENDER) as f64),
         ("update_accessible", (CHANGE + RENDER + DESCRIBE) as f64),
     ];
     assert_eq!(
-        time(100_000),
+        time(slow(100_000), raise),
         expected.map(|(name, ticks)| (name.into(), ticks)).into(),
     );
 }
 
 #[test]
 fn a_slow_constructor_has_the_same_update_time() {
-    let (fast, slow) = (time(1), time(1_000_000));
+    let (fast, slow) = (time(slow(1), raise), time(slow(1_000_000), raise));
     assert!(slow["build"] > fast["build"]);
     assert_eq!(slow["update"], fast["update"]);
+}
+
+#[test]
+fn an_update_runs_the_effects_of_its_own_control_only() {
+    let reading = Signal::new(0);
+    let times = time(
+        |tree| {
+            effect(move || {
+                reading.get();
+                tick(EFFECT);
+            });
+            templated(tree)
+        },
+        |tree, root| {
+            reading.update(|reading| *reading += 1);
+            raise(tree, root);
+        },
+    );
+    assert_eq!(times["update"], (EFFECT + CHANGE + RENDER) as f64);
 }
 
 /// The message `control` panics with. Nothing may be timed before the panic.

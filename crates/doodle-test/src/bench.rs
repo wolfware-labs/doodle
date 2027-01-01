@@ -20,7 +20,7 @@
 //! # fn set_value(_: &mut UiTree, _: NodeId, _: f64) {}
 //! ```
 
-use crate::{Capture, draw_frame, mount, settle};
+use crate::{Built, Capture, draw_frame, mount, settle};
 use artic_core::time::Clock;
 use artic_core::tree::{NodeId, TreeKind, UiTree};
 use artic_element::ElementTypes;
@@ -74,18 +74,32 @@ pub fn control<N: Into<NodeId>, M: Measurement>(
     let mut group = c.benchmark_group(name);
     group.bench_function("build", |b| {
         b.iter_batched_ref(
-            UiTree::new,
-            |tree| {
-                let root = build(tree).into();
-                settle(tree, &control.types, root);
+            Built::default,
+            |built| {
+                let root = built.build(&build);
+                built.settle(&control.types, root);
             },
             BatchSize::LargeInput,
         );
     });
     group.bench_function("layout_cold", |b| {
         b.iter_batched_ref(
-            LayoutManager::default,
-            |layout| control.lay_out(layout),
+            || {
+                let mut built = Built::default();
+                let root = built.build(&build);
+                built.settle(&control.types, root);
+                (built, root, LayoutManager::default())
+            },
+            |(built, root, layout)| {
+                lay_out(
+                    layout,
+                    &mut built.tree,
+                    &control.types,
+                    *root,
+                    size,
+                    &mut *control.text,
+                )
+            },
             BatchSize::LargeInput,
         );
     });
@@ -95,7 +109,7 @@ pub fn control<N: Into<NodeId>, M: Measurement>(
         control.lay_out(&mut layout);
         b.iter(|| {
             for &node in &nodes {
-                LayoutManager::invalidate_measure(&mut control.tree, node);
+                LayoutManager::invalidate_measure(&mut control.built.tree, node);
             }
             control.lay_out(&mut layout)
         });
@@ -109,7 +123,7 @@ pub fn control<N: Into<NodeId>, M: Measurement>(
     });
     group.bench_function("update", |b| {
         b.iter(|| {
-            change(&mut control.tree, control.root);
+            change(&mut control.built.tree, control.root);
             control.frame(None)
         });
     });
@@ -124,7 +138,7 @@ pub fn control<N: Into<NodeId>, M: Measurement>(
             .expect("a full accessibility tree");
         let mut reader = Capture(None);
         b.iter(|| {
-            change(&mut control.tree, control.root);
+            change(&mut control.built.tree, control.root);
             control.frame(Some(&mut reader))
         });
     });
@@ -133,7 +147,7 @@ pub fn control<N: Into<NodeId>, M: Measurement>(
 
 /// A control in its tree, with the pipeline that drew its last frame.
 struct Mounted {
-    tree: UiTree,
+    built: Built,
     types: ElementTypes,
     root: NodeId,
     size: PhysicalSize,
@@ -146,9 +160,9 @@ impl Mounted {
         size: PhysicalSize,
         build: impl FnOnce(&mut UiTree) -> N,
     ) -> Result<Self, String> {
-        let (tree, types, root) = mount(build)?;
+        let (built, types, root) = mount(build)?;
         Ok(Self {
-            tree,
+            built,
             types,
             root,
             size,
@@ -170,7 +184,7 @@ impl Mounted {
             return Err("the control draws nothing".into());
         }
         for run in ["first", "second"] {
-            change(&mut self.tree, self.root);
+            change(&mut self.built.tree, self.root);
             let next = self.frame(None);
             let stats = next.stats();
             if stats.measured + stats.arranged == 0 && next.scene() == last.scene() {
@@ -202,45 +216,58 @@ impl Mounted {
 
     fn nodes(&self) -> Vec<NodeId> {
         once(self.root)
-            .chain(self.tree.descendants(TreeKind::Visual, self.root))
+            .chain(self.built.tree.descendants(TreeKind::Visual, self.root))
             .collect()
     }
 
     fn lay_out(&mut self, layout: &mut LayoutManager) -> LayoutStats {
-        layout.run(
-            &mut self.tree,
+        lay_out(
+            layout,
+            &mut self.built.tree,
             &self.types,
             self.root,
-            Size::new(self.size.width as f32, self.size.height as f32),
-            PixelGrid {
-                scale: 1.0,
-                snap: true,
-            },
+            self.size,
             &mut *self.text,
         )
     }
 
     fn record(&mut self, compositor: &mut Compositor) -> Scene {
         compositor.compose(
-            &mut self.tree,
+            &mut self.built.tree,
             self.root,
             &mut self.pipeline.nodes(&self.types),
         )
     }
 
     fn frame(&mut self, reader: Option<&mut Capture>) -> Frame {
-        settle(&mut self.tree, &self.types, self.root);
+        settle(&mut self.built.tree, &self.types, self.root);
         let clock = Clock::frozen();
         let mut services = FrameServices::new(&self.types, &mut *self.text, &clock);
         services.accessibility = reader.map(|reader| reader as _);
         draw_frame(
             &mut self.pipeline,
-            &mut self.tree,
+            &mut self.built.tree,
             self.root,
             self.size,
             &mut services,
         )
     }
+}
+
+fn lay_out(
+    layout: &mut LayoutManager,
+    tree: &mut UiTree,
+    types: &ElementTypes,
+    root: NodeId,
+    size: PhysicalSize,
+    text: &mut dyn TextEngine,
+) -> LayoutStats {
+    let grid = PixelGrid {
+        scale: 1.0,
+        snap: true,
+    };
+    let size = Size::new(size.width as f32, size.height as f32);
+    layout.run(tree, types, root, size, grid, text)
 }
 
 fn draws(scene: &Scene) -> bool {
