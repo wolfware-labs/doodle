@@ -539,20 +539,44 @@ fn self_build() {
     );
 }
 
+/// A graph of the crates in the layer table of `doc`, with one dependency.
+fn one_edge(doc: &str, from: &str, to: &str, kind: Option<&str>) -> Value {
+    let names: Vec<_> = layers(doc).unwrap().into_keys().collect();
+    let packages: Vec<_> = names
+        .iter()
+        .map(|name| json!({"id":name,"name":name}))
+        .collect();
+    let nodes: Vec<_> = names
+        .iter()
+        .map(|&name| {
+            let deps = if name == from {
+                json!([{"pkg":to,"dep_kinds":[{"kind":kind}]}])
+            } else {
+                json!([])
+            };
+            json!({"id":name,"deps":deps})
+        })
+        .collect();
+    json!({"packages":packages,"workspace_members":names,"resolve":{"nodes":nodes}})
+}
+
 #[test]
 fn only_control_tests_may_use_the_theme() {
-    let layers = layers(include_str!("../../../docs/architecture.md")).unwrap();
-    for (from, to, dev, rule) in [
-        ("doodle-controls", "doodle-theme", true, None),
-        ("doodle-controls", "doodle-theme", false, Some(THEME)),
-        ("doodle-theme", "doodle-controls", true, Some(DOWN)),
-        ("doodle-theme", "doodle-controls", false, Some(DOWN)),
-    ] {
-        assert_eq!(
-            direct_rule(from, to, dev, layers[from], Some(layers[to])),
-            rule,
-            "{from} -> {to}, dev: {dev}"
-        );
+    let doc = include_str!("../../../docs/architecture.md");
+    for (kind, name) in DEPENDENCY_KINDS {
+        let theme_rule = (name != "dev").then_some(THEME);
+        for (from, to, rule) in [
+            ("doodle-controls", "doodle-theme", theme_rule),
+            ("doodle-theme", "doodle-controls", Some(DOWN)),
+        ] {
+            let expected = match rule {
+                Some(rule) => Err(format!(
+                    "{from} -{name}-> {to}\n  rule: {rule}\n  table: {DOC}"
+                )),
+                None => Ok(()),
+            };
+            assert_eq!(check(doc, &one_edge(doc, from, to, kind)), expected);
+        }
     }
 }
 
