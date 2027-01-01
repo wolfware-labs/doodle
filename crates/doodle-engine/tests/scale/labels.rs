@@ -53,6 +53,7 @@ fn touching_is_allowed_but_one_step_of_overlap_is_too_much() {
     assert_eq!(fit_labels(view, &[top_left, bottom_right]), [0, 1]);
     let bottom_left = bounds(0.0, 2.0, 2.0, 4.0);
     assert_eq!(fit_labels(view, &[top_left, bottom_left]), [0, 1]);
+    assert_eq!(fit_labels(view, &[bottom_left, top_left]), [0, 1]);
     let overlap = interval(2.0_f64.next_down(), 4.0);
     assert_eq!(fit_labels(view, &[top_left, overlap]), [0]);
 }

@@ -138,13 +138,8 @@ impl Scale {
         if !from.is_finite() || !to.is_finite() {
             return None;
         }
-        let (first, last) = if self.start < self.end {
-            (from.min(to), from.max(to))
-        } else {
-            (from.max(to), from.min(to))
-        };
-        let a = self.position(first, Outside::Clamp)?;
-        let b = self.position(last, Outside::Clamp)?;
-        (a < b).then_some((a, b))
+        let a = self.position(from, Outside::Clamp)?;
+        let b = self.position(to, Outside::Clamp)?;
+        (a != b).then_some((a.min(b), a.max(b)))
     }
 }

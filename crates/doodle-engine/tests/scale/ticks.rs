@@ -166,7 +166,36 @@ fn adjacent_bounds_retain_both_values() {
 }
 
 #[test]
+fn steps_are_used_up_to_the_last_exact_index() {
+    let last = (1_i64 << 53) as f64;
+    assert_eq!(
+        both_ways(last - 3.0, last, 4).values(),
+        &[last - 3.0, last - 2.0, last - 1.0, last]
+    );
+    assert_eq!(
+        both_ways(-last, 3.0 - last, 4).values(),
+        &[-last, 1.0 - last, 2.0 - last, 3.0 - last]
+    );
+}
+
+#[test]
+fn a_dense_request_on_large_values_uses_the_finest_exact_step() {
+    let start = 500_000_000_000_000_000_i64;
+    let ticks = both_ways(start as f64, (start + 448) as f64, 45);
+    let expected = [0, 1, 2, 3, 4].map(|i| (start + i * 100) as f64);
+    assert_eq!(ticks.values(), expected);
+}
+
+#[test]
+fn a_finer_decade_is_tried_when_a_round_step_hits_the_scale_once() {
+    assert_eq!(both_ways(0.3, 1.4, 2).values(), &[0.5, 1.0]);
+}
+
+#[test]
 fn overflowing_spans_still_have_ordered_ticks() {
     let ticks = both_ways(-f64::MAX, f64::MAX, 7);
-    assert!(ticks.values().len() >= 2);
+    assert_eq!(
+        ticks.values(),
+        &[-1.5e308, -1e308, -5e307, 0.0, 5e307, 1e308, 1.5e308]
+    );
 }

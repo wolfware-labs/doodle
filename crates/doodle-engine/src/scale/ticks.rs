@@ -15,18 +15,17 @@ impl Step {
     fn at(self, index: i64) -> f64 {
         let numerator = index * self.multiple;
         if numerator.abs() <= MAX_EXACT_INDEX {
-            // Powers of ten through 10^22 are exact in f64, so division rounds only once.
-            // The largest power of ten that fits in i128 is 10^38.
-            match self.exponent {
-                -22..=0 => return numerator as f64 / 10_u128.pow((-self.exponent) as u32) as f64,
-                1..=38 => {
-                    if let Some(product) =
-                        i128::from(numerator).checked_mul(10_i128.pow(self.exponent as u32))
-                    {
-                        return product as f64;
-                    }
+            // Same values as parsing, without its allocation. Powers of ten through 10^22 are
+            // exact in f64, so division rounds only once. The largest in i128 is 10^38.
+            let size = self.exponent.unsigned_abs();
+            if self.exponent <= 0 {
+                if size <= 22 {
+                    return numerator as f64 / 10_u128.pow(size) as f64;
                 }
-                _ => {}
+            } else if size <= 38
+                && let Some(product) = i128::from(numerator).checked_mul(10_i128.pow(size))
+            {
+                return product as f64;
             }
         }
         format!("{numerator}e{}", self.exponent)
@@ -172,13 +171,10 @@ impl Scale {
             return Ticks::bounds(vec![low]);
         }
         let wanted = wanted.clamp(2, MAX_TICKS);
-        let span = high - low;
-        let log_span = if span.is_finite() {
-            span.log10()
-        } else {
-            (high * 0.5 - low * 0.5).log10() + std::f64::consts::LOG10_2
-        };
-        let decade = (log_span - ((wanted - 1) as f64).log10()).floor() as i32;
+        // An overflowing span is at most twice the largest number, too close to it to
+        // change which step wins.
+        let span = (high - low).min(f64::MAX);
+        let decade = (span.log10() - ((wanted - 1) as f64).log10()).floor() as i32;
         let mut candidate = [0.0; MAX_TICKS];
         let mut best = Ticks {
             values: Vec::new(),
@@ -205,7 +201,7 @@ impl Scale {
         if best.values.is_empty() {
             return Ticks::bounds(vec![self.start, self.end]);
         }
-        if self.start > self.end {
+        if self.start == high {
             best.values.reverse();
         }
         best
