@@ -15,9 +15,12 @@ fn control(c: &mut Criterion) {
         PhysicalSize::new(120, 40),
         4,
         Swatch::with_children,
-        |tree, root| {
-            let color = tree.get_as::<Swatch>(root).expect("the swatch").color;
-            color.set(if color.get() == red { blue } else { red });
+        &[red, blue],
+        |tree, root, color| {
+            tree.get_as::<Swatch>(root)
+                .expect("the swatch")
+                .color
+                .set(*color);
         },
     );
 }

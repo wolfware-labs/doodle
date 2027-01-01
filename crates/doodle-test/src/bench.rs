@@ -10,12 +10,15 @@
 //! use criterion::Criterion;
 //!
 //! fn gauge(c: &mut Criterion, build: fn(&mut UiTree) -> NodeId) {
-//!     let mut turned = false;
-//!     // The gauge has five elements: itself and four labels.
-//!     doodle_test::bench::control(c, "gauge", PhysicalSize::new(120, 120), 5, build, |tree, gauge| {
-//!         turned = !turned;
-//!         set_value(tree, gauge, if turned { 7.0 } else { 3.0 });
-//!     });
+//!     doodle_test::bench::control(
+//!         c,
+//!         "gauge",
+//!         PhysicalSize::new(120, 120),
+//!         5, // the gauge and its four labels
+//!         build,
+//!         &[3.0, 7.0],
+//!         |tree, gauge, value| set_value(tree, gauge, *value),
+//!     );
 //! }
 //! # fn set_value(_: &mut UiTree, _: NodeId, _: f64) {}
 //! ```
@@ -40,31 +43,45 @@ use std::iter::once;
 /// | `<name>/layout_cold` | The first measure and arrange |
 /// | `<name>/layout_again` | Marking every element as changed, then laying out again |
 /// | `<name>/draw` | Recording the whole scene |
-/// | `<name>/update` | `change`, then the layout and drawing it causes, without a screen reader |
+/// | `<name>/update` | Setting the next value, then one frame without a screen reader |
 /// | `<name>/update_accessible` | The same with a screen reader connected |
 ///
 /// `elements` is how many elements layout places, the root and its template parts included.
 /// Collapsed elements do not count.
 ///
-/// `change` runs again and again on one tree, so it has to change something every time, for
-/// example by switching between two values. Text stays in the shaping caches between iterations.
+/// `set` puts one of `values` into the control. The harness goes through the values in order and
+/// starts again after the last, on one tree and across the benchmarks. `layout_again` and `draw`
+/// time the control with the first value. Each step has to cause work, and a value has to draw the
+/// same every time it follows the same value. A result is the mean over the steps, so choose
+/// values that cost about the same.
+///
+/// `set` must reach the control only through the tree and the root it is given. `build` runs
+/// again for other benchmarks and replaces what it stores anywhere else.
+///
+/// Text stays in the shaping caches between iterations.
 ///
 /// # Panics
 ///
 /// Panics before timing anything if the root is not a registered element, layout does not place
-/// it, layout places another number of elements than `elements`, the control draws nothing, or
-/// one of the first two runs of `change` causes no work.
+/// it, layout places another number of elements than `elements`, the control draws nothing, there
+/// are fewer than two values, a step causes no work, or a value draws differently the second time.
 #[track_caller]
-pub fn control<N: Into<NodeId>, M: Measurement>(
+pub fn control<N: Into<NodeId>, V, M: Measurement>(
     c: &mut Criterion<M>,
     name: &str,
     size: PhysicalSize,
     elements: usize,
     build: impl Fn(&mut UiTree) -> N,
-    mut change: impl FnMut(&mut UiTree, NodeId),
+    values: &[V],
+    set: impl Fn(&mut UiTree, NodeId, &V),
 ) {
+    let mut changes = Changes {
+        values,
+        set,
+        next: 0,
+    };
     let checked = Mounted::new(size, &build).and_then(|mut control| {
-        control.check(elements, &mut change)?;
+        control.check(elements, &mut changes)?;
         Ok(control)
     });
     let mut control = match checked {
@@ -123,7 +140,7 @@ pub fn control<N: Into<NodeId>, M: Measurement>(
     });
     group.bench_function("update", |b| {
         b.iter(|| {
-            change(&mut control.built.tree, control.root);
+            changes.apply(&mut control.built.tree, control.root);
             control.frame(None)
         });
     });
@@ -138,11 +155,25 @@ pub fn control<N: Into<NodeId>, M: Measurement>(
             .expect("a full accessibility tree");
         let mut reader = Capture(None);
         b.iter(|| {
-            change(&mut control.built.tree, control.root);
+            changes.apply(&mut control.built.tree, control.root);
             control.frame(Some(&mut reader))
         });
     });
     group.finish();
+}
+
+/// The values a benchmark goes through, from the last back to the first.
+struct Changes<'a, V, S> {
+    values: &'a [V],
+    set: S,
+    next: usize,
+}
+
+impl<V, S: Fn(&mut UiTree, NodeId, &V)> Changes<'_, V, S> {
+    fn apply(&mut self, tree: &mut UiTree, root: NodeId) {
+        (self.set)(tree, root, &self.values[self.next]);
+        self.next = (self.next + 1) % self.values.len();
+    }
 }
 
 /// A control in its tree, with the pipeline that drew its last frame.
@@ -171,26 +202,54 @@ impl Mounted {
         })
     }
 
-    /// Draws the control once and changes it twice, so no phase times a control that is missing,
+    /// Draws the control and goes through the values, so no phase times a control that is missing,
     /// empty or still.
-    fn check(
+    fn check<V>(
         &mut self,
         elements: usize,
-        mut change: impl FnMut(&mut UiTree, NodeId),
+        changes: &mut Changes<'_, V, impl Fn(&mut UiTree, NodeId, &V)>,
     ) -> Result<(), String> {
-        let mut last = self.frame(None);
+        let frame = self.frame(None);
         self.check_placed(elements)?;
-        if !draws(last.scene()) {
+        if !draws(frame.scene()) {
             return Err("the control draws nothing".into());
         }
-        for run in ["first", "second"] {
-            change(&mut self.built.tree, self.root);
-            let next = self.frame(None);
-            let stats = next.stats();
-            if stats.measured + stats.arranged == 0 && next.scene() == last.scene() {
-                return Err(format!("the {run} change causes no work"));
+        self.check_changes(changes)
+    }
+
+    /// Goes through the values twice. The second pass shows that a step works the same each time.
+    fn check_changes<V>(
+        &mut self,
+        changes: &mut Changes<'_, V, impl Fn(&mut UiTree, NodeId, &V)>,
+    ) -> Result<(), String> {
+        let count = changes.values.len();
+        if count < 2 {
+            return Err(format!("got {count} values, needs at least two"));
+        }
+        // The first value follows the builder here and the last value from then on, so its first
+        // drawing may differ.
+        changes.apply(&mut self.built.tree, self.root);
+        let mut last = self.frame(None);
+        let mut drawn: Vec<Vec<SceneItem>> = Vec::with_capacity(count);
+        for _ in 0..2 {
+            for step in 0..count {
+                let value = changes.next;
+                changes.apply(&mut self.built.tree, self.root);
+                let next = self.frame(None);
+                let stats = next.stats();
+                if stats.measured + stats.arranged == 0 && next.scene() == last.scene() {
+                    return Err(format!("setting values[{value}] causes no work"));
+                }
+                let items = next.scene().items();
+                match drawn.get(step) {
+                    None => drawn.push(items.to_vec()),
+                    Some(before) if draw_the_same(before, items) => {}
+                    Some(_) => {
+                        return Err(format!("values[{value}] draws differently the second time"));
+                    }
+                }
+                last = next;
             }
-            last = next;
         }
         Ok(())
     }
@@ -268,6 +327,17 @@ fn lay_out(
     };
     let size = Size::new(size.width as f32, size.height as f32);
     layout.run(tree, types, root, size, grid, text)
+}
+
+/// Compares what was drawn. Scenes themselves are only equal when nothing was recorded again.
+fn draw_the_same(before: &[SceneItem], after: &[SceneItem]) -> bool {
+    before.len() == after.len()
+        && before.iter().zip(after).all(|pair| match pair {
+            (SceneItem::Fragment(before), SceneItem::Fragment(after)) => {
+                before.commands() == after.commands()
+            }
+            (before, after) => before == after,
+        })
 }
 
 fn draws(scene: &Scene) -> bool {

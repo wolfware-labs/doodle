@@ -10,10 +10,10 @@ use artic_core::tree::{NodeId, TreeKind, UiTree};
 use artic_element::testing::TemplateHost;
 use artic_element::{AccessCx, Element, RenderCx};
 use artic_layout::{ArrangeCx, Layoutable, MeasureCx, Rect, Size};
-use artic_render::{Color, PhysicalSize, SceneBuilder};
+use artic_render::{Color, Layers, PhysicalSize, SceneBuilder};
 use criterion::measurement::{Measurement, ValueFormatter};
 use criterion::{Criterion, Throughput};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -90,9 +90,11 @@ struct Probe {
     collapsed: bool,
     measured: Cell<bool>,
     level: Property<u8>,
+    opacity: Property<f32>,
 }
 
 static LEVEL: PropertyKey<u8> = PropertyKey::new("Level", Affects::RENDER, Inheritance::None);
+static OPACITY: PropertyKey<f32> = PropertyKey::new("Opacity", Affects::RENDER, Inheritance::None);
 
 impl Probe {
     fn alloc(tree: &mut UiTree, paints: bool, collapsed: bool) -> NodeId {
@@ -101,6 +103,7 @@ impl Probe {
             collapsed,
             measured: Cell::new(false),
             level: Property::new(&LEVEL, 0),
+            opacity: Property::new(&OPACITY, 1.0),
         })
         .id()
     }
@@ -109,6 +112,7 @@ impl Probe {
 impl Object for Probe {
     fn visit_properties(&self, visitor: &mut PropertyVisitor<'_>) {
         visitor.visit(&self.level);
+        visitor.visit(&self.opacity);
     }
 }
 
@@ -145,6 +149,13 @@ impl Element for Probe {
         }
     }
 
+    fn layers(&self, _size: Size) -> Layers {
+        Layers {
+            opacity: self.opacity.get(),
+            ..Layers::default()
+        }
+    }
+
     fn accessibility(&self, cx: &AccessCx<'_>) -> Node {
         tick(DESCRIBE);
         cx.container()
@@ -154,7 +165,7 @@ impl Element for Probe {
 artic_element::element_type!(Probe);
 
 /// A control whose template holds two probes, so its three elements are only there once the
-/// template pass has run. [`raise`] changes the outer probe, and the inner one stays as it is.
+/// template pass has run. [`set_level`] changes the outer probe, and the inner one stays as it is.
 fn templated(tree: &mut UiTree) -> NodeId {
     tree.alloc_typed(TemplateHost::new(|tree| {
         tick(TEMPLATE);
@@ -166,11 +177,14 @@ fn templated(tree: &mut UiTree) -> NodeId {
     .id()
 }
 
-fn raise(tree: &mut UiTree, root: NodeId) {
-    tick(CHANGE);
+fn level(tree: &UiTree, root: NodeId) -> Property<u8> {
     let part = tree.children(TreeKind::Visual, root).next();
-    let probe = tree.get_as::<Probe>(part.unwrap_or(root)).unwrap();
-    probe.level.set(probe.level.get().wrapping_add(1));
+    tree.get_as::<Probe>(part.unwrap_or(root)).unwrap().level
+}
+
+fn set_level(tree: &mut UiTree, root: NodeId, value: &u8) {
+    tick(CHANGE);
+    level(tree, root).set(*value);
 }
 
 fn criterion(results: &Scratch) -> Criterion<Ticks> {
@@ -187,10 +201,18 @@ fn criterion(results: &Scratch) -> Criterion<Ticks> {
 /// Ticks per iteration of each phase, by the name of its results folder.
 fn time(
     build: impl Fn(&mut UiTree) -> NodeId,
-    change: impl FnMut(&mut UiTree, NodeId),
+    set: impl Fn(&mut UiTree, NodeId, &u8),
 ) -> BTreeMap<String, f64> {
     let results = Scratch::new("bench");
-    control(&mut criterion(&results), "probe", SIZE, 3, build, change);
+    control(
+        &mut criterion(&results),
+        "probe",
+        SIZE,
+        3,
+        build,
+        &[1, 2],
+        set,
+    );
     fs::read_dir(results.0.join("probe"))
         .unwrap()
         .map(|phase| {
@@ -226,14 +248,14 @@ fn each_phase_appears_once_and_times_only_its_own_work() {
         ("update_accessible", (CHANGE + RENDER + DESCRIBE) as f64),
     ];
     assert_eq!(
-        time(slow(100_000), raise),
+        time(slow(100_000), set_level),
         expected.map(|(name, ticks)| (name.into(), ticks)).into(),
     );
 }
 
 #[test]
 fn a_slow_constructor_has_the_same_update_time() {
-    let (fast, slow) = (time(slow(1), raise), time(slow(1_000_000), raise));
+    let (fast, slow) = (time(slow(1), set_level), time(slow(1_000_000), set_level));
     assert!(slow["build"] > fast["build"]);
     assert_eq!(slow["update"], fast["update"]);
 }
@@ -249,25 +271,26 @@ fn an_update_runs_the_effects_of_its_own_control_only() {
             });
             templated(tree)
         },
-        |tree, root| {
-            reading.update(|reading| *reading += 1);
-            raise(tree, root);
+        |tree, root, value| {
+            reading.set(*value);
+            set_level(tree, root, value);
         },
     );
     assert_eq!(times["update"], (EFFECT + CHANGE + RENDER) as f64);
 }
 
 /// The message `control` panics with. Nothing may be timed before the panic.
-fn rejection(
+fn rejection<V>(
     size: PhysicalSize,
     elements: usize,
     build: impl Fn(&mut UiTree) -> NodeId,
-    change: impl FnMut(&mut UiTree, NodeId),
+    values: &[V],
+    set: impl Fn(&mut UiTree, NodeId, &V),
 ) -> String {
     let results = Scratch::new("rejected");
     let mut c = criterion(&results);
     let panic = catch_unwind(AssertUnwindSafe(|| {
-        control(&mut c, "probe", size, elements, build, change);
+        control(&mut c, "probe", size, elements, build, values, set);
     }))
     .expect_err("the control should be rejected");
     assert_eq!(fs::read_dir(&results.0).unwrap().count(), 0);
@@ -277,7 +300,13 @@ fn rejection(
 #[test]
 fn rejects_a_control_that_draws_nothing() {
     assert_eq!(
-        rejection(SIZE, 1, |tree| Probe::alloc(tree, false, false), raise),
+        rejection(
+            SIZE,
+            1,
+            |tree| Probe::alloc(tree, false, false),
+            &[1, 2],
+            set_level
+        ),
         "probe: the control draws nothing",
     );
 }
@@ -290,7 +319,13 @@ fn rejects_a_control_that_layout_does_not_place() {
         (PhysicalSize::new(32, 0), false),
     ] {
         assert_eq!(
-            rejection(size, 1, |tree| Probe::alloc(tree, true, collapsed), raise),
+            rejection(
+                size,
+                1,
+                |tree| Probe::alloc(tree, true, collapsed),
+                &[1, 2],
+                set_level
+            ),
             "probe: layout gives the control no space",
         );
     }
@@ -300,7 +335,7 @@ fn rejects_a_control_that_layout_does_not_place() {
 fn rejects_another_number_of_elements() {
     for elements in [2, 4] {
         assert_eq!(
-            rejection(SIZE, elements, templated, raise),
+            rejection(SIZE, elements, templated, &[1, 2], set_level),
             format!("probe: elements placed: 3, expected {elements}"),
         );
     }
@@ -309,27 +344,134 @@ fn rejects_another_number_of_elements() {
         tree.alloc_typed(host).id()
     };
     assert_eq!(
-        rejection(SIZE, 2, collapsed_part, raise),
+        rejection(SIZE, 2, collapsed_part, &[1, 2], set_level),
         "probe: elements placed: 1, expected 2",
     );
 }
 
 #[test]
-fn rejects_a_change_that_causes_no_work() {
+fn rejects_fewer_than_two_values() {
+    for values in [&[][..], &[1]] {
+        assert_eq!(
+            rejection(SIZE, 3, templated, values, set_level),
+            format!("probe: got {} values, needs at least two", values.len()),
+        );
+    }
+}
+
+#[test]
+fn rejects_a_step_that_causes_no_work() {
+    for (values, still) in [([1, 1, 2], 1), ([1, 2, 2], 2), ([1, 2, 1], 0)] {
+        assert_eq!(
+            rejection(SIZE, 3, templated, &values, set_level),
+            format!("probe: setting values[{still}] causes no work"),
+        );
+    }
+}
+
+#[test]
+fn rejects_a_value_that_draws_differently_the_second_time() {
+    let add = |tree: &mut UiTree, root, by: &u8| {
+        let level = level(tree, root);
+        level.set((level.get() + by).min(100));
+    };
     assert_eq!(
-        rejection(SIZE, 3, templated, |_, _| {}),
-        "probe: the first change causes no work",
+        rejection(SIZE, 3, templated, &[1, 2], add),
+        "probe: values[1] draws differently the second time",
     );
-    let mut runs = 0;
+}
+
+#[test]
+fn rejects_an_opacity_that_differs_the_second_time() {
+    let fade = |tree: &mut UiTree, root, by: &f32| {
+        let opacity = tree.get_as::<Probe>(root).unwrap().opacity;
+        opacity.set(opacity.get() * by);
+    };
     assert_eq!(
-        rejection(SIZE, 3, templated, |tree, root| {
-            runs += 1;
-            if runs == 1 {
-                raise(tree, root);
-            }
-        }),
-        "probe: the second change causes no work",
+        rejection(
+            SIZE,
+            1,
+            |tree| Probe::alloc(tree, true, false),
+            &[0.9, 0.8],
+            fade,
+        ),
+        "probe: values[1] draws differently the second time",
     );
+}
+
+#[test]
+fn rejects_a_change_that_adds_an_element_each_time() {
+    let grow = |tree: &mut UiTree, root, value: &u8| {
+        let child = Probe::alloc(tree, true, false);
+        tree.link_both(root, None, child).unwrap();
+        level(tree, root).set(*value);
+    };
+    assert_eq!(
+        rejection(
+            SIZE,
+            1,
+            |tree| Probe::alloc(tree, true, false),
+            &[1, 2],
+            grow,
+        ),
+        "probe: values[1] draws differently the second time",
+    );
+}
+
+#[test]
+fn a_drawing_may_depend_on_the_value_before() {
+    let before = Cell::new(0);
+    time(templated, |tree, root, value| {
+        set_level(tree, root, &(before.replace(*value) * 16 + value));
+    });
+}
+
+#[test]
+fn a_change_may_replace_an_element() {
+    let results = Scratch::new("replace");
+    control(
+        &mut criterion(&results),
+        "probe",
+        SIZE,
+        2,
+        |tree| {
+            let root = Probe::alloc(tree, true, false);
+            let child = Probe::alloc(tree, true, false);
+            tree.link_both(root, None, child).unwrap();
+            root
+        },
+        &[1, 2],
+        |tree, root, value| {
+            let old = tree.children(TreeKind::Visual, root).next().unwrap();
+            tree.free(old);
+            let child = Probe::alloc(tree, true, false);
+            tree.link_both(root, None, child).unwrap();
+            level(tree, root).set(*value);
+        },
+    );
+}
+
+#[test]
+fn every_phase_continues_with_the_next_value() {
+    let set = RefCell::new(Vec::new());
+    let results = Scratch::new("order");
+    // So many that a phase that starts over hardly ever does so at the first value.
+    let values: Vec<u8> = (1..=251).collect();
+    control(
+        &mut criterion(&results),
+        "probe",
+        SIZE,
+        3,
+        templated,
+        &values,
+        |tree, root, value| {
+            set.borrow_mut().push(*value);
+            set_level(tree, root, value);
+        },
+    );
+    let set = set.into_inner();
+    let expected: Vec<u8> = values.into_iter().cycle().take(set.len()).collect();
+    assert_eq!(set, expected);
 }
 
 #[test]
@@ -342,7 +484,8 @@ fn layout_work_alone_counts_as_work() {
             SIZE,
             3,
             templated,
-            |tree, root| {
+            &[(), ()],
+            |tree, root, ()| {
                 let part = tree.children(TreeKind::Visual, root).next().unwrap();
                 tree.mark_dirty(part, affects);
             },
