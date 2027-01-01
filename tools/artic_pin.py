@@ -100,15 +100,16 @@ def update_manifest(text, manifest, entries, revision, version):
 def cargo(*args, stderr=subprocess.PIPE):
     env = os.environ.copy()
     for key in (
-        "ARTIC_UPDATE_GOLDENS", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
-        "GITHUB_ENTERPRISE_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL",
-        "ACTIONS_RUNTIME_TOKEN",
+        "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_RUNTIME_TOKEN",
     ):
         env.pop(key, None)
     env["CARGO_TERM_QUIET"] = "true"
     env["CARGO_TERM_VERBOSE"] = "false"
     env["CARGO_TERM_COLOR"] = "never"
     env["CARGO_TERM_PROGRESS_WHEN"] = "never"
+    # Set, not removed: Cargo fills in a missing variable from an `[env]` table in the caller's config.
+    env["ARTIC_UPDATE_GOLDENS"] = "0"
     env["ARTIC_REQUIRE_GPU"] = "1"
     return subprocess.run(["cargo", *args], env=env, stdout=subprocess.PIPE, stderr=stderr)
 

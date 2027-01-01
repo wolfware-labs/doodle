@@ -525,10 +525,12 @@ pub fn announce(_: TokenStream) -> TokenStream {
     def test_test_failure_keeps_goldens_and_requires_the_gpu(self):
         golden = Path("crates/doodle-core/golden.png")
         golden.write_bytes(b"expected")
+        Path(".cargo").mkdir()
+        Path(".cargo/config.toml").write_text('[env]\nARTIC_UPDATE_GOLDENS = "1"\nARTIC_REQUIRE_GPU = "0"\n', encoding="utf-8")
         Path("crates/doodle-core/src/lib.rs").write_text("""
 #[test]
 fn image() {
-    if std::env::var_os("ARTIC_UPDATE_GOLDENS").is_some() {
+    if std::env::var("ARTIC_UPDATE_GOLDENS").as_deref() == Ok("1") {
         std::fs::write("golden.png", b"changed").unwrap();
     }
     assert_eq!(std::env::var("ARTIC_REQUIRE_GPU").unwrap(), "1");
