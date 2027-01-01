@@ -51,7 +51,7 @@ fn main() {
 }
 ```
 
-The [sample view](fixtures/xaml/src/views/probes.xaml) uses two test controls. Run `cargo test --locked -p doodle-ui --test xaml -- --ignored --exact external_app` from the repository root after the workspace tests. The test stages the app and both controls in a temporary workspace and checks that the view builds both children.
+The [sample view](fixtures/xaml/src/views/probes.xaml) uses two test controls. Run `cargo test --locked -p doodle-ui --test xaml -- --ignored` from the repository root. The test stages the app and both controls in a temporary workspace and checks that the view builds both children.
 
 ## Support
 

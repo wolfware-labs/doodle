@@ -1,3 +1,5 @@
+mod external;
+
 use artic::view::crate_paths;
 use artic::xaml::namespaces;
 use doodle::xaml::{add_namespaces, add_paths};
@@ -31,8 +33,24 @@ fn paths_keep_existing_mappings_and_add_doodle_once() {
     assert_eq!(paths, expected);
 }
 
-#[path = "support/external.rs"]
-mod external;
+#[test]
+fn readme_shows_the_files_the_fixture_compiles() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |file: &str| {
+        std::fs::read_to_string(root.join(file))
+            .unwrap()
+            .replace("\r\n", "\n")
+    };
+    let readme = format!("\n{}\n", read("README.md"));
+    let manifest = format!("\n{}", read("fixtures/xaml/Cargo.toml"));
+    let start = manifest.find("\n[dependencies]\n").unwrap() + 1;
+    let build = read("fixtures/xaml/build.rs");
+
+    for (language, source) in [("toml", &manifest[start..]), ("rust", build.as_str())] {
+        let block = format!("\n```{language}\n{source}```\n");
+        assert!(readme.contains(&block), "README.md must contain {block}");
+    }
+}
 
 #[test]
 #[ignore = "builds a separate app with valid and invalid views"]

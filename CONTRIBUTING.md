@@ -14,7 +14,7 @@ Deny uses [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) 0.20.2 to ch
 
 | Job | Local command |
 | --- | --- |
-| Test (ubuntu-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- --nocapture` then `cargo test --locked --workspace --no-fail-fast` then `cargo test --locked -p doodle-ui --test xaml -- --ignored --exact external_app` |
+| Test (ubuntu-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- --nocapture` then `cargo test --locked --workspace --no-fail-fast` then `cargo test --locked -p doodle-ui --test xaml -- --ignored` |
 | Test (macos-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- --nocapture` then `cargo test --locked --workspace --no-fail-fast` |
 | Test (windows-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- --nocapture` then `cargo test --locked --workspace --no-fail-fast` |
 | Lint | `cargo fmt --all --check` then `cargo clippy --locked --workspace --all-targets -- -D warnings` |

@@ -1,3 +1,9 @@
+//! Builds a copy of the workspace with the sample app as a member and one
+//! test control in each of two crates. The inner Cargo runs must not inherit
+//! Cargo and coverage settings meant for this test. The edits rely on the
+//! root manifest's `exclude` and `members` lines and on `reachable!(` in
+//! `reachable_at_root.rs`.
+
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::env;
@@ -53,13 +59,7 @@ fn success(output: &Output) -> &str {
 
 fn metadata(cmd: &mut Command) -> Value {
     let output = cmd
-        .args([
-            "metadata",
-            "--offline",
-            "--all-features",
-            "--format-version",
-            "1",
-        ])
+        .args(["metadata", "--all-features", "--format-version", "1"])
         .output()
         .expect("read Cargo metadata");
     serde_json::from_str(success(&output)).expect("Cargo metadata is JSON")
@@ -133,13 +133,100 @@ fn replace_once(file: &Path, old: &str, new: &str) {
     fs::write(file, source.replace(old, new)).unwrap();
 }
 
+fn with_artic(manifest: &str, listed: bool) -> String {
+    if listed {
+        manifest.to_owned()
+    } else {
+        format!("{manifest}\n[dependencies.artic]\nworkspace = true\n")
+    }
+}
+
+fn lists_artic(baseline: &Value, name: &str) -> bool {
+    let package = baseline["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|pkg| pkg["name"] == name)
+        .expect("the crate is in the original workspace");
+    package["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|dep| {
+            dep["name"] == "artic"
+                && dep["optional"] == false
+                && dep.get("kind") == Some(&Value::Null)
+                && dep.get("rename") == Some(&Value::Null)
+                && dep.get("target") == Some(&Value::Null)
+        })
+}
+
+#[test]
+fn adds_artic_without_a_dependencies_table() {
+    let manifest = "[lints]\nworkspace = true\n";
+    assert_eq!(
+        with_artic(manifest, false),
+        "[lints]\nworkspace = true\n\n[dependencies.artic]\nworkspace = true\n"
+    );
+}
+
+#[test]
+fn adds_artic_alongside_other_dependencies() {
+    let manifest = "[dependencies]\ndoodle-core.workspace = true\n\n[lints]\nworkspace = true\n";
+    assert_eq!(
+        with_artic(manifest, false),
+        "[dependencies]\ndoodle-core.workspace = true\n\n[lints]\nworkspace = true\n\n[dependencies.artic]\nworkspace = true\n"
+    );
+}
+
+#[test]
+fn leaves_an_existing_artic_dependency_alone() {
+    let manifest = "[dependencies]\nartic.workspace = true\n\n[lints]\nworkspace = true\n";
+    assert_eq!(with_artic(manifest, true), manifest);
+}
+
+#[test]
+fn only_a_plain_artic_dependency_in_the_selected_crate_counts() {
+    use serde_json::json;
+
+    let plain = json!({
+        "name": "artic",
+        "optional": false,
+        "kind": null,
+        "rename": null,
+        "target": null,
+    });
+    let baseline = json!({
+        "packages": [
+            {"name": "doodle-controls", "dependencies": [plain]},
+            {"name": "doodle-theme", "dependencies": [plain]},
+        ]
+    });
+    assert!(lists_artic(&baseline, "doodle-theme"));
+
+    for (field, value) in [
+        ("name", json!("artic-core")),
+        ("optional", json!(true)),
+        ("kind", json!("dev")),
+        ("kind", json!("build")),
+        ("rename", json!("ui")),
+        ("target", json!("cfg(unix)")),
+    ] {
+        let mut changed = baseline.clone();
+        changed["packages"][1]["dependencies"][0][field] = value;
+        assert!(!lists_artic(&changed, "doodle-theme"), "{field}");
+        assert!(lists_artic(&changed, "doodle-controls"), "{field}");
+    }
+}
+
 struct Staged {
     root: PathBuf,
     target: PathBuf,
 }
 
 impl Staged {
-    fn new(original: &Path, target: PathBuf) -> Self {
+    fn new(original: &Path, baseline: &Value) -> Self {
+        let target = PathBuf::from(baseline["target_directory"].as_str().unwrap());
         assert!(target.is_absolute());
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -162,12 +249,11 @@ impl Staged {
             "members = [\n    \"fixtures/xaml\",",
         );
         for name in ["controls", "theme"] {
-            let member = root.join(format!("crates/doodle-{name}"));
-            replace_once(
-                &member.join("Cargo.toml"),
-                "[lints]",
-                "[dependencies]\nartic.workspace = true\n\n[lints]",
-            );
+            let package = format!("doodle-{name}");
+            let member = root.join("crates").join(&package);
+            let manifest = member.join("Cargo.toml");
+            let text = fs::read_to_string(&manifest).unwrap();
+            fs::write(manifest, with_artic(&text, lists_artic(baseline, &package))).unwrap();
             let lib = member.join("src/lib.rs");
             let probe = fs::read_to_string(root.join(APP).join(format!("{name}.rs"))).unwrap();
             let source = fs::read_to_string(&lib).unwrap();
@@ -211,11 +297,8 @@ pub(super) fn run() {
         .nth(2)
         .unwrap();
     let baseline = metadata(cargo(workspace).arg("--locked"));
-    let staged = Staged::new(
-        workspace,
-        baseline["target_directory"].as_str().unwrap().into(),
-    );
-    let graph = metadata(&mut staged.command());
+    let staged = Staged::new(workspace, &baseline);
+    let graph = metadata(staged.command().arg("--offline"));
     let ids = external_ids(&baseline);
     assert!(
         !ids.is_empty(),
