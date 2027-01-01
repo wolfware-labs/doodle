@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import subprocess
 import sys
@@ -46,8 +47,12 @@ class PinTests(unittest.TestCase):
         self.root = Path(folder) / "workspace"
         self.root.mkdir()
         self.enterContext(contextlib.chdir(self.root))
-        self.enterContext(patch.dict(os.environ, CARGO_TARGET_DIR=str(Path(folder) / "build"),
-                                     CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="1"))
+        # Every test starts without the caller's Cargo and Rust settings. Rustup needs these two to find the toolchain.
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(("CARGO", "RUST")) or key in ("RUSTUP_HOME", "RUSTUP_TOOLCHAIN")}
+        env.update(CARGO_HOME=str(Path(folder) / "home"), CARGO_TARGET_DIR=str(Path(folder) / "build"),
+                   CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="1")
+        self.enterContext(patch.dict(os.environ, env, clear=True))
         for name in MEMBERS:
             self.package(Path("crates") / name)
             if name != "doodle-core":
@@ -254,6 +259,37 @@ class PinTests(unittest.TestCase):
     def fail_tests(self, *names):
         for name in names:
             Path(f"crates/{name}/src/lib.rs").write_text(f'#[test] fn fails() {{ panic!("broken {name}"); }}', encoding="utf-8")
+
+    @contextlib.contextmanager
+    def started_with(self, **settings):
+        """Set up a second test case as if the caller had these settings."""
+        case = PinTests()
+        with patch.dict(os.environ, settings):
+            try:
+                case.setUp()
+                yield case
+            finally:
+                case.doCleanups()
+
+    def test_caller_settings_do_not_change_a_report(self):
+        home = self.root.parent / "caller"
+        home.mkdir()
+        (home / "config.toml").write_text('[env]\nRUST_BACKTRACE = "full"\n', encoding="utf-8")
+        reports = []
+        for settings in ({}, dict(RUST_BACKTRACE="full", RUST_TEST_NOCAPTURE="1", CARGO_LOG="debug", CARGO_HOME=str(home))):
+            with self.started_with(**settings) as case:
+                case.fail_tests("doodle-core")
+                text = case.check().replace(str(case.root.parent), "")
+                reports.append(re.sub(r"\(\d+\) panicked|finished in [0-9.]+s", "", text))
+        self.assertIn("broken doodle-core", reports[0])
+        self.assertEqual(reports[1], reports[0])
+
+    def test_only_the_toolchain_settings_of_the_caller_are_kept(self):
+        kept = {"PATH": "caller path", "RUSTUP_HOME": "caller home", "RUSTUP_TOOLCHAIN": "caller toolchain"}
+        dropped = dict.fromkeys(("CARGO", "CARGO_BUILD_TARGET", "RUSTC", "RUSTFLAGS", "RUSTUP_LOG"), "caller")
+        with self.started_with(**kept, **dropped):
+            self.assertEqual({key: os.environ.get(key) for key in kept}, kept)
+            self.assertEqual(os.environ.keys() & dropped, set())
 
     def test_dependencies_come_first_then_names(self):
         self.fail_tests("doodle-controls", "doodle-core")
