@@ -1,0 +1,17 @@
+name: Set up lavapipe
+description: Runs Artic's setup-lavapipe action from the Artic revision in Cargo.toml.
+
+runs:
+  using: composite
+  steps:
+    # Cargo's checkout of Artic holds the whole repository. A local action must be
+    # inside the workspace, so copy it to target/, which Git ignores.
+    - name: Copy the action from Cargo's Artic checkout
+      shell: bash
+      run: |
+        root=$(cargo metadata --locked --format-version 1 |
+          jq --binary --raw-output --exit-status --from-file .github/actions/setup-lavapipe/artic-root.jq)
+        echo "Artic checkout: $root"
+        mkdir -p target
+        cp -R "$root/.github/actions/setup-lavapipe" target/
+    - uses: ./target/setup-lavapipe
