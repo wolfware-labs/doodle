@@ -1,4 +1,5 @@
 mod probe {
+    /// A test control that the sample app imports through `doodle::controls`.
     #[artic::element]
     #[derive(Debug)]
     pub struct ProbeLamp {}

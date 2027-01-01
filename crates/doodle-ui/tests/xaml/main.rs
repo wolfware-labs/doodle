@@ -1,3 +1,5 @@
+//! Tests Doodle's XAML namespace and Rust paths with a sample app.
+
 mod external;
 
 use artic::view::crate_paths;

@@ -1,3 +1,5 @@
+//! Checks that registered Doodle types are reachable through the public crate paths.
+
 use artic::view::crate_paths;
 use artic_registry::{UI_TYPES, crate_and_item, crate_of};
 use doodle::{controls as _, core as _, theme as _, xaml::add_paths};
