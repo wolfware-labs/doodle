@@ -56,6 +56,8 @@ pub struct Spec<'a> {
     pub types: BTreeMap<&'a str, TypeRow<'a>>,
     pub members: Vec<(&'a str, &'a str, &'a str)>,
     pub exceptions: Vec<(usize, &'a str, &'a str, &'a str)>,
+    /// Each type that a row outside Control types names, with the section and line.
+    pub owners: Vec<(&'static str, usize, &'a str)>,
 }
 
 impl<'a> Spec<'a> {
@@ -146,11 +148,16 @@ impl<'a> Spec<'a> {
                 }
             }
         }
+        for &(heading, line, owner) in &self.owners {
+            if !self.types.contains_key(owner) {
+                return Err(format!("{heading}, line {line}: unknown type {owner}"));
+            }
+        }
         for &(line, owner, member, _) in &self.exceptions {
-            let Some(row) = self.types.get(owner) else {
-                return Err(format!("{EXCEPTIONS}, line {line}: unknown type {owner}"));
-            };
-            if !self.members_of(owner, row).any(|(_, name)| name == member) {
+            if !self
+                .members_of(owner, &self.types[owner])
+                .any(|(_, name)| name == member)
+            {
                 return Err(format!(
                     "{EXCEPTIONS}, line {line}: unknown member {owner}.{member}"
                 ));
@@ -173,7 +180,14 @@ impl<'a> Spec<'a> {
         own.chain(shared).map(|&(_, name, kind)| (kind, name))
     }
 
-    fn row(&mut self, heading: &str, text: &'a str, line: usize) -> Option<()> {
+    /// Reads the name of a type and keeps its place, so that `check_references` can look it up.
+    fn owner(&mut self, heading: &'static str, cell: &'a str, line: usize) -> Option<&'a str> {
+        let owner = name(cell)?;
+        self.owners.push((heading, line, owner));
+        Some(owner)
+    }
+
+    fn row(&mut self, heading: &'static str, text: &'a str, line: usize) -> Option<()> {
         let cells = text
             .strip_prefix('|')?
             .strip_suffix('|')?
@@ -230,17 +244,22 @@ impl<'a> Spec<'a> {
                     return None;
                 }
             }
-            (PARTS, &[owners, _]) if names(owners).is_some() => {}
+            (PARTS, &[owners, _]) => {
+                for owner in owners.split(", ") {
+                    self.owner(heading, owner, line)?;
+                }
+            }
             (PROPERTIES, &[owner, property, "one-way" | "two-way" | "read-only"]) => {
-                self.members
-                    .push((name(owner)?, name(property)?, "property"));
+                let owner = self.owner(heading, owner, line)?;
+                self.members.push((owner, name(property)?, "property"));
             }
             (EVENTS, &[owner, event]) => {
-                self.members.push((name(owner)?, name(event)?, "event"));
+                let owner = self.owner(heading, owner, line)?;
+                self.members.push((owner, name(event)?, "event"));
             }
             (EXCEPTIONS, &[owner, member, reason]) => {
-                self.exceptions
-                    .push((line, name(owner)?, name(member)?, reason));
+                let owner = self.owner(heading, owner, line)?;
+                self.exceptions.push((line, owner, name(member)?, reason));
             }
             (OTHER, &[attempted, canonical]) => {
                 self.other.push((name(attempted)?, name(canonical)?))
@@ -248,7 +267,7 @@ impl<'a> Spec<'a> {
             (PREFIXES, &[prefix, member]) => {
                 let owner = match member {
                     "every control" => None,
-                    _ => Some(name(member)?),
+                    _ => Some(self.owner(heading, member, line)?),
                 };
                 self.prefixes.push((name(prefix)?, owner));
             }
@@ -389,6 +408,55 @@ fn exceptions_name_a_member_of_their_owner() {
         assert_eq!(
             Spec::read(&edited).err(),
             Some(format!("{EXCEPTIONS}, line {line}: {problem}"))
+        );
+    }
+}
+
+#[test]
+fn every_row_names_types_from_control_types() {
+    let page = plain_page();
+    let listed = "| Automation | `RadialGauge` | control | `Density`, `Scale`, `Value` | #26 |\n";
+    let first = "| `RadialGauge` | `EndAngle` |";
+    for (table, from, to, row, owner) in [
+        (PROPERTIES, listed, "", first, "RadialGauge"),
+        (
+            PROPERTIES,
+            first,
+            "| `Dial` | `EndAngle` |",
+            "| `Dial` |",
+            "Dial",
+        ),
+        (
+            EVENTS,
+            "| `Breadcrumb` | `StepPicked` |",
+            "| `Trail` | `StepPicked` |",
+            "| `Trail` |",
+            "Trail",
+        ),
+        (
+            PARTS,
+            "| `MenuBar`, `ContextMenu` |",
+            "| `MenuBar`, `Popup` |",
+            "| `MenuBar`, `Popup` |",
+            "Popup",
+        ),
+        (
+            PREFIXES,
+            "| `Gauge` | `RadialGauge` |",
+            "| `Gauge` | `Dial` |",
+            "| `Gauge` | `Dial` |",
+            "Dial",
+        ),
+    ] {
+        let edited = page.replacen(from, to, 1);
+        let line = edited
+            .lines()
+            .position(|line| line.starts_with(row))
+            .unwrap()
+            + 1;
+        assert_eq!(
+            Spec::read(&edited).unwrap_err(),
+            format!("{table}, line {line}: unknown type {owner}")
         );
     }
 }

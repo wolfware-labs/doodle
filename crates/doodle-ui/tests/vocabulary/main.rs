@@ -81,32 +81,35 @@ fn each_table_keeps_the_order_of_the_page() {
 fn each_table_reports_missing_extra_and_duplicate_rows_on_either_side() {
     let page = plain_page();
     let original = Spec::read(&page).unwrap();
-    for (table, start, name, expected) in [
+    for (table, start, name, other, expected) in [
         (
             "Shared vocabulary",
             "| `Field` | `Help` |",
             "Help",
+            "Extra",
             r#"("Field", "Help", "property")"#,
         ),
         (
             "Other names",
             "| `ItemsSource` |",
             "ItemsSource",
+            "Extra",
             r#"("ItemsSource", "Items")"#,
         ),
         (
             "Theme key prefixes",
             "| `Gauge` | `RadialGauge` |",
             "RadialGauge",
+            "Slider",
             r#"("Gauge", Some("RadialGauge"))"#,
         ),
     ] {
         let row = page.lines().find(|line| line.starts_with(start)).unwrap();
         let without = page.replacen(&format!("{row}\n"), "", 1);
         let twice = page.replacen(row, &format!("{row}\n{row}"), 1);
-        let extra = page.replacen(row, &format!("{row}\n{}", row.replace(name, "Extra")), 1);
+        let extra = page.replacen(row, &format!("{row}\n{}", row.replace(name, other)), 1);
         let added = Spec::read(&extra).unwrap();
-        let new_row = expected.replace(name, "Extra");
+        let new_row = expected.replace(name, other);
         assert_eq!(
             check_tables(&added, &original).unwrap_err(),
             format!("{table}: missing from code: {new_row}")
@@ -502,7 +505,6 @@ fn the_type_category_and_role_must_match() {
         .find(|row| row.starts_with("| Automation | `RadialGauge` |"))
         .unwrap();
     for (replacement, problem) in [
-        (String::new(), "RadialGauge: missing from Control types"),
         (
             row.replace("Automation", "Charts") + "\n",
             "RadialGauge: category Charts on page, Automation in code",
@@ -515,6 +517,16 @@ fn the_type_category_and_role_must_match() {
         let edited = page.replacen(&format!("{row}\n"), &replacement, 1);
         assert_eq!(gauge_differences(&edited), [problem]);
     }
+}
+
+#[test]
+fn a_type_that_the_page_never_names_is_reported() {
+    let page = page();
+    let unlisted = TypeInfo::node("Unlisted", "doodle_controls::Unlisted", |_| false);
+    assert_eq!(
+        compare_type(&Spec::read(&page).unwrap(), &unlisted, &[]),
+        ["Unlisted: missing from Control types"]
+    );
 }
 
 #[test]
