@@ -117,7 +117,7 @@ impl ControlInfo {
 /// assert!(problems.is_empty(), "{problems:?}");
 /// ```
 ///
-/// A summary is required.
+/// A control without theme keys lists none.
 ///
 /// ```
 /// # use doodle_core::control_info;
@@ -128,6 +128,9 @@ impl ControlInfo {
 ///     sample: "samples/lamp.xaml", theme_keys: [],
 /// }
 /// ```
+///
+/// Each of the next five differs from that one in a single field and does not compile.
+/// A summary is required.
 ///
 /// ```compile_fail
 /// # use doodle_core::control_info;
@@ -141,16 +144,6 @@ impl ControlInfo {
 ///
 /// A summary cannot be blank.
 ///
-/// ```
-/// # use doodle_core::control_info;
-/// # #[derive(Debug, artic_macros::UiType)]
-/// # struct Lamp;
-/// control_info! {
-///     Lamp, category: "Automation", summary: "Shows the current state.",
-///     sample: "samples/lamp.xaml", theme_keys: [],
-/// }
-/// ```
-///
 /// ```compile_fail
 /// # use doodle_core::control_info;
 /// # #[derive(Debug, artic_macros::UiType)]
@@ -162,16 +155,6 @@ impl ControlInfo {
 /// ```
 ///
 /// A category cannot be blank.
-///
-/// ```
-/// # use doodle_core::control_info;
-/// # #[derive(Debug, artic_macros::UiType)]
-/// # struct Lamp;
-/// control_info! {
-///     Lamp, category: "Automation", summary: "Shows the current state.",
-///     sample: "samples/lamp.xaml", theme_keys: [],
-/// }
-/// ```
 ///
 /// ```compile_fail
 /// # use doodle_core::control_info;
@@ -185,16 +168,6 @@ impl ControlInfo {
 ///
 /// An empty sample fails.
 ///
-/// ```
-/// # use doodle_core::control_info;
-/// # #[derive(Debug, artic_macros::UiType)]
-/// # struct Lamp;
-/// control_info! {
-///     Lamp, category: "Automation", summary: "Shows the current state.",
-///     sample: "samples/lamp.xaml", theme_keys: [],
-/// }
-/// ```
-///
 /// ```compile_fail
 /// # use doodle_core::control_info;
 /// # #[derive(Debug, artic_macros::UiType)]
@@ -206,16 +179,6 @@ impl ControlInfo {
 /// ```
 ///
 /// A missing file fails at the declaration.
-///
-/// ```
-/// # use doodle_core::control_info;
-/// # #[derive(Debug, artic_macros::UiType)]
-/// # struct Lamp;
-/// control_info! {
-///     Lamp, category: "Automation", summary: "Shows the current state.",
-///     sample: "samples/lamp.xaml", theme_keys: [],
-/// }
-/// ```
 ///
 /// ```compile_fail
 /// # use doodle_core::control_info;
