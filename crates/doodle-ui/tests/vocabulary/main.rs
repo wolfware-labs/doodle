@@ -12,7 +12,7 @@ use artic_registry::{
 use doodle::core::{ControlInfo, NameKind, OTHER_NAMES, PREFIXES, SHARED, SharedName, controls};
 use doodle::{controls as _, theme as _};
 use doodle_registration_fixture::RadialGauge;
-use spec::{Spec, page};
+use spec::{Spec, page, plain_page};
 
 fn compare<T: Debug + PartialEq>(table: &str, page: &[T], code: &[T]) -> Result<(), String> {
     for (source, rows) in [("page", page), ("code", code)] {
@@ -79,7 +79,7 @@ fn each_table_keeps_the_order_of_the_page() {
 
 #[test]
 fn each_table_reports_missing_extra_and_duplicate_rows_on_either_side() {
-    let page = page().replace("\r\n", "\n");
+    let page = plain_page();
     let original = Spec::read(&page).unwrap();
     for (table, start, name, expected) in [
         (
@@ -432,7 +432,7 @@ fn with_gauge_event(page: &str, event: &str) -> String {
 
 #[test]
 fn a_property_missing_from_the_page_is_reported() {
-    let edited = page().replace("\r\n", "\n").replacen(UNIT, "", 1);
+    let edited = plain_page().replacen(UNIT, "", 1);
     assert_eq!(
         gauge_differences(&edited),
         ["RadialGauge: property Unit missing from page"]
@@ -442,7 +442,7 @@ fn a_property_missing_from_the_page_is_reported() {
 #[test]
 fn an_extra_property_on_the_page_is_reported() {
     let extra = format!("{UNIT}| `RadialGauge` | `Extra` | one-way |\n");
-    let edited = page().replace("\r\n", "\n").replacen(UNIT, &extra, 1);
+    let edited = plain_page().replacen(UNIT, &extra, 1);
     assert_eq!(
         gauge_differences(&edited),
         ["RadialGauge: property Extra missing from code"]
@@ -452,7 +452,7 @@ fn an_extra_property_on_the_page_is_reported() {
 #[test]
 fn a_member_can_only_be_listed_once_including_shared_sets() {
     let extra = format!("{UNIT}{UNIT}| `RadialGauge` | `Value` | one-way |\n");
-    let edited = page().replace("\r\n", "\n").replacen(UNIT, &extra, 1);
+    let edited = plain_page().replacen(UNIT, &extra, 1);
     assert_eq!(
         gauge_differences(&with_gauge_event(&edited, "ValueChanged")),
         [
@@ -465,7 +465,7 @@ fn a_member_can_only_be_listed_once_including_shared_sets() {
 
 #[test]
 fn moving_a_property_to_events_reports_both_differences() {
-    let edited = page().replace("\r\n", "\n").replacen(UNIT, "", 1);
+    let edited = plain_page().replacen(UNIT, "", 1);
     assert_eq!(
         gauge_differences(&with_gauge_event(&edited, "Unit")),
         [
@@ -477,7 +477,7 @@ fn moving_a_property_to_events_reports_both_differences() {
 
 #[test]
 fn shared_and_direct_events_count_the_same_way() {
-    let page = page().replace("\r\n", "\n");
+    let page = plain_page();
     let direct = page
         .replacen("`Scale`, `Value` | #26", "`Scale` | #26", 1)
         .replacen(
@@ -495,7 +495,7 @@ fn shared_and_direct_events_count_the_same_way() {
 
 #[test]
 fn the_type_category_and_role_must_match() {
-    let page = page().replace("\r\n", "\n");
+    let page = plain_page();
     let row = page
         .lines()
         .find(|row| row.starts_with("| Automation | `RadialGauge` |"))

@@ -34,6 +34,12 @@ pub fn page() -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
+/// The page with plain line ends, for the tests that edit it. A Windows checkout can have others,
+/// and a pattern that holds a line end would then match nothing.
+pub fn plain_page() -> String {
+    page().replace("\r\n", "\n")
+}
+
 #[derive(Debug)]
 pub struct TypeRow<'a> {
     pub category: &'a str,
@@ -290,7 +296,7 @@ fn names(cell: &str) -> Option<Vec<&str>> {
 
 #[test]
 fn title_headings_and_table_headers_must_match() {
-    let page = page().replace("\r\n", "\n");
+    let page = plain_page();
     for (from, to) in [
         (TITLE, "# Vocabulary"),
         (CONTROLS, "## Types"),
@@ -312,7 +318,7 @@ fn title_headings_and_table_headers_must_match() {
 
 #[test]
 fn every_type_names_existing_shared_sets() {
-    let page = page();
+    let page = plain_page();
     for owner in ["RadialGauge", "AreaChart"] {
         let (index, row) = page
             .lines()
@@ -332,7 +338,7 @@ fn every_type_names_existing_shared_sets() {
 
 #[test]
 fn a_type_cannot_repeat_a_shared_set() {
-    let edited = page().replacen("`Scale` | #33", "`Scale`, `Scale` | #33", 1);
+    let edited = plain_page().replacen("`Scale` | #33", "`Scale`, `Scale` | #33", 1);
     let line = edited
         .lines()
         .position(|row| row.contains("`Scale`, `Scale`"))
@@ -348,7 +354,7 @@ fn a_type_cannot_repeat_a_shared_set() {
 
 #[test]
 fn exceptions_name_a_member_of_their_owner() {
-    let page = page().replace("\r\n", "\n");
+    let page = plain_page();
     let header = "| Type | Name | Reason |\n|---|---|---|";
     let row = |owner, member| {
         page.replacen(
@@ -389,7 +395,7 @@ fn exceptions_name_a_member_of_their_owner() {
 
 #[test]
 fn invalid_cells_and_interrupted_tables_report_the_section_and_line() {
-    let page = page().replace("\r\n", "\n");
+    let page = plain_page();
     for (table, from, to) in [
         (SHARED, "`Maximum` | property", "`Maximum` | setting"),
         (
@@ -465,7 +471,7 @@ fn invalid_cells_and_interrupted_tables_report_the_section_and_line() {
 
 #[test]
 fn lines_that_could_hide_a_table_are_refused() {
-    let page = page().replace("\r\n", "\n");
+    let page = plain_page();
     let header = "| Attempted | Canonical |";
     let line = page.lines().position(|line| line == header).unwrap() + 1;
     for (before, problem) in [
@@ -513,7 +519,7 @@ fn lines_that_could_hide_a_table_are_refused() {
 
 #[test]
 fn only_exceptions_can_be_empty() {
-    let page = page().replace("\r\n", "\n");
+    let page = plain_page();
     Spec::read(&page).unwrap();
     for &(heading, columns) in SECTIONS {
         if heading == EXCEPTIONS || columns.is_empty() {
