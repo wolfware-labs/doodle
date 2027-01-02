@@ -287,8 +287,8 @@ impl fmt::Display for RegistrationProblem {
 
 /// All registration problems in crate, owner and message order.
 ///
-/// This includes Artic's duplicate descriptors, repeated control paths and key names,
-/// unregistered references and invalid key prefixes.
+/// This includes Artic's duplicate descriptors, repeated control paths and key names, keys that
+/// a control lists more than once, unregistered references and invalid key prefixes.
 pub fn registration_problems() -> Vec<RegistrationProblem> {
     validate(&UI_TYPES, &CONTROLS, &COLOR_KEYS)
 }
@@ -338,8 +338,19 @@ fn validate(
                 "{module} has no matching Artic registration for {owner}"
             )));
         }
+        let mut listed = HashMap::<_, usize>::new();
         for &key in info.color_keys {
             let name = key.name();
+            let times = listed.entry(ptr::from_ref(key)).or_default();
+            *times += 1;
+            if *times == 2 {
+                problems.push(problem(format!(
+                    "{module} lists key {name} more than once for {owner}"
+                )));
+            }
+            if *times > 1 {
+                continue;
+            }
             if !registered_keys.contains(&ptr::from_ref(key)) {
                 problems.push(problem(format!(
                     "{module} lists unregistered key {name} for {owner}"
@@ -486,7 +497,8 @@ mod tests {
         static FIRST: ColorKey = ColorKey::new("GaugeFill", Semantic::Text, "Fill.", "a::fill");
         static LAST: ColorKey = ColorKey::new("GaugeFill", Semantic::Text, "Fill.", "z::fill");
 
-        static BAD_KEYS: &[&ColorKey] = &[&UNLINKED, &UNUSED];
+        static BAD_KEYS: &[&ColorKey] =
+            &[&NEEDLE, &UNLINKED, &UNUSED, &UNLINKED, &UNUSED, &UNLINKED];
 
         let good = control(&LINEAR, "gauge", GAUGE_KEYS);
         let stale = control(&STALE, "b::stale", &[]);
@@ -502,6 +514,16 @@ mod tests {
                 "a",
                 "GaugeFill",
                 "duplicate key GaugeFill declared in a::fill, z::fill",
+            ),
+            (
+                "a",
+                "dials::RadialGauge",
+                "a::dial lists key ChartTick more than once for dials::RadialGauge",
+            ),
+            (
+                "a",
+                "dials::RadialGauge",
+                "a::dial lists key GaugeNeedle more than once for dials::RadialGauge",
             ),
             (
                 "a",
