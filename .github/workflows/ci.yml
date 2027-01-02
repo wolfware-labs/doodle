@@ -119,6 +119,8 @@ jobs:
       - if: ${{ !cancelled() }}
         run: bash .github/actions/setup-lavapipe/test.sh
       - if: ${{ !cancelled() }}
+        run: python3 -I -B tools/test_artic_pin.py
+      - if: ${{ !cancelled() }}
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
   docs:

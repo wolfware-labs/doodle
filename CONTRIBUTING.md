@@ -10,6 +10,8 @@ Install [rustup](https://rustup.rs), clone the repository and open the repositor
 
 Run the commands from the repository root. Each pull request runs all seven jobs, including when you change its base. All seven also run on `main` after each merge. Deny also runs weekly.
 
+The Artic update script and its tests in Lint need Python 3.11 or later. They use only the Python standard library. The tests also need Git and `ssh-keygen`.
+
 Deny uses [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) 0.20.2 to check the dependency rules in [deny.toml](deny.toml). Install it with `cargo install --locked cargo-deny@0.20.2`.
 
 Lint also needs [jq](https://jqlang.org). On Windows, run its script in Git Bash.
@@ -19,7 +21,7 @@ Lint also needs [jq](https://jqlang.org). On Windows, run its script in Git Bash
 | Test (ubuntu-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- --nocapture` then `cargo test --locked --workspace --no-fail-fast` then `cargo test --locked -p doodle-ui --test xaml -- --ignored` |
 | Test (macos-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- --nocapture` then `cargo test --locked --workspace --no-fail-fast` |
 | Test (windows-latest) | `cargo build --locked --workspace --all-targets` then `cargo test --locked -p doodle-test --test harness -- --nocapture` then `cargo test --locked --workspace --no-fail-fast` |
-| Lint | `cargo fmt --all --check` then `bash .github/actions/setup-lavapipe/test.sh` then `cargo clippy --locked --workspace --all-targets -- -D warnings` |
+| Lint | `cargo fmt --all --check` then `bash .github/actions/setup-lavapipe/test.sh` then `python3 -I -B tools/test_artic_pin.py` then `cargo clippy --locked --workspace --all-targets -- -D warnings` |
 | Docs | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --features doodle-ui/xaml-compiler` |
 | Deny | `cargo deny --locked check` |
 | Benches | `cargo bench --locked --workspace --bench '*' -- --test` |
@@ -84,6 +86,34 @@ The first test run requires the driver so you can check that image tests run. Du
 For example, if Petri reports `crates/doodle-engine/src/lib.rs:12:7: replace < with <= in below`, add `--re '^crates/doodle-engine/src/lib\.rs:12:7: replace < with <= in below$'` to both `cargo mutants` commands. Use the exact name in your report and escape regular expression characters. Check that the list shows exactly one match.
 
 If the test covers only inputs above and below the limit, both comparisons give the same answers. Add an assertion for a value equal to the limit, then rerun the mutant. A filtered run cannot clear the pull request.
+
+## Updating Artic
+
+Give each Artic revision its own pull request. Start on a clean branch from the latest `main`. Install the [GitHub CLI](https://cli.github.com) and sign in with it.
+
+Run these commands from the repository root in Bash. On Windows, use `py -3` if `python3` is not available. Stop if a command fails.
+
+```sh
+revision=$(gh api --hostname github.com repos/wolfware-labs/artic/git/ref/heads/main --jq .object.sha)
+python3 -I -B tools/artic_pin.py prepare "$revision"
+git diff -- Cargo.toml Cargo.lock
+```
+
+To try a specific commit on Artic’s `main`, set `revision` to its full 40-character SHA instead of running the first command. If `prepare` reports an unchanged revision, stop. `prepare` refuses older or divergent revisions. If dependency resolution fails, it restores both files. If `prepare` is killed, run `git restore Cargo.toml Cargo.lock` and start it again.
+
+Review the diff before you build the new code. All Artic entries must share the new revision and version. If Artic needs a newer version of a package it already shares with Doodle, Cargo takes the newest one that fits. `prepare` lists every package outside Artic that was added, removed or changed, and refuses none of them. Check that Artic explains each change, and look up when each new version was published. A very recent release may still be withdrawn.
+
+If Artic starts to need a newer version of a package that only Doodle used, Cargo stops and says which version it is locked to. Run `cargo update -p <package>` in a separate pull request first.
+
+Then check the crates:
+
+```sh
+python3 -I -B tools/artic_pin.py check
+```
+
+`check` builds and tests one crate at a time, each after the workspace crates it depends on. It requires a graphics driver and disables golden image updates. Fix the first failure and run it again. If an image differs, ask for review before changing the golden.
+
+Run the [workspace checks](#checks) before opening the pull request.
 
 ## Pull requests and commits
 
