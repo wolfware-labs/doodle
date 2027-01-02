@@ -188,6 +188,16 @@ fn reduction(c: &mut Criterion) {
         b.iter(|| rows[0].reduce(black_box(x), black_box(1_000)))
     });
 
+    // Two indices share a column, and a gap leaves one reading alone. Readings
+    // rise, so a column with three would lose the middle one.
+    let x = Scale::new(0.0, 1_048_576.0).expect("finite benchmark bounds");
+    let reduced = rows[0].reduce(x, 524_288);
+    assert_eq!(reduced.runs().flatten().count(), 990_000);
+    assert!(reduced == rows[0]);
+    group.bench_function("reduce_sparse", |b| {
+        b.iter(|| rows[0].reduce(black_box(x), black_box(524_288)))
+    });
+
     let stacked = stack(&stack_input(0, 0));
     let x = Scale::new(0.0, 4_999.0).expect("finite benchmark bounds");
     let reduced = stacked[9].reduce(x, 1_000);
