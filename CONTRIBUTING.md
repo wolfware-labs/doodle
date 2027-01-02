@@ -63,6 +63,24 @@ Remove-Item Env:ARTIC_UPDATE_GOLDENS
 
 Review the PNGs and rerun the first command with updates off. Commit only the expected images.
 
+### Benchmarks
+
+Start with [the swatch benchmark](crates/doodle-test/benches/swatch.rs). Call `doodle_test::bench::control` with a name, a size, how many elements layout places, the builder from the control's tests, a list of at least two values and a function that sets one of them. The harness goes through the values in order. Each has to change something, and they should cost about the same. Put the file in the crate's `benches` folder. In its `Cargo.toml`, add a `[[bench]]` entry with `harness = false`, and add `doodle-test`, `criterion` and `artic-render` (for the size) to the dev-dependencies. A crate outside this workspace needs the same Criterion version as `doodle-test`, because `control` takes Criterion's own type. CI picks it up without a workflow change. Code in `doodle-engine` needs no tree and uses [Criterion](https://docs.rs/criterion) directly.
+
+Each control gets six results: `build`, `layout_cold`, `layout_again`, `draw`, `update` and `update_accessible`. `update` leaves out the work for a screen reader, and `update_accessible` includes it. [The harness](crates/doodle-test/src/bench.rs) describes what each one times. It fails before timing anything if layout does not place the control, the number of elements is wrong, nothing is drawn, a value causes no work, a value draws differently the second time or setting the values leaves signals or effects behind.
+
+CI runs each benchmark once to catch failures. It compares no times, because shared runners are too noisy. Compare two commits on one machine, with other programs closed and a laptop plugged in. Both commits must have the benchmark. Use one checkout with no uncommitted changes, so both runs share the saved results in `target`.
+
+```sh
+git switch --detach origin/main
+cargo bench --locked -p doodle-test --bench swatch -- --save-baseline main
+cargo bench --locked -p doodle-test --bench swatch -- --baseline main
+git switch -
+cargo bench --locked -p doodle-test --bench swatch -- --baseline main
+```
+
+The second run compares `main` with itself. Any change it reports is noise. If that is more than a few percent, wait until the machine is quiet and start again. In the last run, count a difference only if Criterion reports it as a change, it is larger than the noise of the same benchmark and it appears again when you repeat all the steps. Give both figures in the pull request.
+
 ### Mutation testing
 
 Petri is a service that runs mutation tests on its own machines. Its `petri/mutants` check covers the lines your pull request changes. For a fork, an organization admin or code owner must approve the exact revision with `/petri run <full head sha>`. Each mutant runs the workspace tests so a control can catch a change in the engine.

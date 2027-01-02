@@ -662,6 +662,7 @@ dependencies = [
  "artic-render",
  "artic-test",
  "artic-vello",
+ "criterion",
  "serde_json",
 ]
 

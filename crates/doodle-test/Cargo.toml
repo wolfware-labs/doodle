@@ -13,16 +13,21 @@ publish = false
 accesskit.workspace = true
 artic-core.workspace = true
 artic-element.workspace = true
+artic-layout.workspace = true
 artic-platform.workspace = true
 artic-render.workspace = true
 artic-test.workspace = true
+criterion.workspace = true
 
 [dev-dependencies]
 artic-element = { workspace = true, features = ["testing"] }
-artic-layout.workspace = true
 artic-render = { workspace = true, features = ["testing"] }
 artic-vello = { workspace = true, features = ["testing"] }
 serde_json.workspace = true
+
+[[bench]]
+name = "swatch"
+harness = false
 
 [lints]
 workspace = true
