@@ -25,21 +25,18 @@
 //! ```
 
 use accesskit::TreeUpdate;
-use artic_core::dispatcher::Dispatcher;
 use artic_core::error::Chain;
-use artic_core::reactive::{Scope, flush_effects};
 use artic_core::tree::{NodeId, UiTree};
-use artic_element::{ElementTypes, TemplateLimits, apply_templates};
-use artic_platform::{
-    Accessibility, Axes, Clock, DisplayId, Frame, FrameServices, Pipeline, SurfaceInfo,
-};
+use artic_element::ElementTypes;
+use artic_platform::{Accessibility, Axes, Clock, DisplayId, Frame, FrameServices, SurfaceInfo};
 use artic_render::{PhysicalSize, Renderer, SurfaceId};
 use artic_test::golden::{self, Golden, GoldenError};
-use std::mem::take;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::thread::panicking;
 
 pub mod bench;
+mod built;
+
+use built::{Built, Parts};
 
 /// Which visual settings to compare for a control.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -168,95 +165,23 @@ pub fn describe<N: Into<NodeId>>(
     }
 }
 
-/// A tree and the scope that owns what its builder creates outside the tree, such as an effect.
-/// A node may still read a signal of the scope, so the tree goes first. The order of the fields
-/// keeps that true when queued work panics.
-#[derive(Default)]
-struct Built {
-    tree: UiTree,
-    scope: BuildScope,
-}
-
-impl Built {
-    fn build<N: Into<NodeId>>(&mut self, build: impl FnOnce(&mut UiTree) -> N) -> NodeId {
-        self.scope.0.run(|| build(&mut self.tree).into())
-    }
-
-    fn settle(&mut self, types: &ElementTypes, root: NodeId) {
-        self.scope.0.run(|| settle(&mut self.tree, types, root));
-    }
-}
-
-/// What ends may still queue work, and queued work may still use what ends after it. So the queue
-/// runs empty before the tree drops, before the scope ends and after it.
-impl Drop for Built {
-    fn drop(&mut self) {
-        self.scope.0.run(|| {
-            finish();
-            drop(take(&mut self.tree));
-            finish();
-        });
-    }
-}
-
-struct BuildScope(Scope);
-
-impl Default for BuildScope {
-    fn default() -> Self {
-        Self(Scope::new_root())
-    }
-}
-
-impl Drop for BuildScope {
-    fn drop(&mut self) {
-        self.0.dispose_if_reachable();
-        finish();
-    }
-}
-
-/// Runs the work a control left in the queue, unless its thread is panicking.
-fn finish() {
-    if !panicking() {
-        drain();
-    }
-}
-
 fn mount<N: Into<NodeId>>(
     build: impl FnOnce(&mut UiTree) -> N,
 ) -> Result<(Built, ElementTypes, NodeId), String> {
     let mut built = Built::default();
     let root = built.build(build);
     let types = ElementTypes::from_link_time();
-    if built
-        .tree
-        .get(root)
-        .and_then(|object| types.element(object))
-        .is_none()
-    {
+    let registered = built.read(|parts| {
+        let object = parts.tree.get(root);
+        object.is_some_and(|object| types.element(object).is_some())
+    });
+    if !registered {
         return Err(format!(
             "root {root:?} is not a registered element in this tree"
         ));
     }
     built.settle(&types, root);
     Ok((built, types, root))
-}
-
-/// Does the work that waits for a frame, in the order of Artic's runner: it drains pending work
-/// on both sides of the template pass.
-fn settle(tree: &mut UiTree, types: &ElementTypes, root: NodeId) {
-    drain();
-    apply_templates(tree, types, root, TemplateLimits::default());
-    drain();
-}
-
-fn drain() {
-    loop {
-        Dispatcher::run_pending();
-        flush_effects();
-        if Dispatcher::is_idle() {
-            break;
-        }
-    }
 }
 
 fn prepare<N: Into<NodeId>>(
@@ -269,20 +194,13 @@ fn prepare<N: Into<NodeId>>(
     let mut capture = Capture(None);
     let mut services = FrameServices::new(&types, &mut text, &clock);
     services.accessibility = Some(&mut capture);
-    let frame = draw_frame(
-        &mut Pipeline::new(),
-        &mut built.tree,
-        root,
-        size,
-        &mut services,
-    );
+    let frame = built.run(|parts| draw_frame(parts, root, size, &mut services));
     Ok((frame, capture.finish(root)?))
 }
 
 /// Lays out and records one frame. Images and benchmarks share it, so they draw the same control.
 fn draw_frame(
-    pipeline: &mut Pipeline,
-    tree: &mut UiTree,
+    parts: &mut Parts,
     root: NodeId,
     size: PhysicalSize,
     services: &mut FrameServices<'_>,
@@ -293,7 +211,14 @@ fn draw_frame(
         display: DisplayId::new(1),
         refresh_rate: None,
     };
-    pipeline.prepare(tree, root, SurfaceId::new(1), &info, services, Axes::NONE)
+    parts.pipeline.prepare(
+        &mut parts.tree,
+        root,
+        SurfaceId::new(1),
+        &info,
+        services,
+        Axes::NONE,
+    )
 }
 
 struct Capture(Option<TreeUpdate>);
@@ -335,6 +260,7 @@ mod tests {
     use super::*;
     use crate::swatch::Swatch;
     use artic_core::Object;
+    use artic_core::dispatcher::Dispatcher;
     use artic_core::property::{Affects, Inheritance, Property, PropertyKey, PropertyVisitor};
     use artic_core::reactive::{Signal, effect, live_counts};
     use artic_element::{AccessCx, Element, RenderCx};
@@ -405,6 +331,17 @@ mod tests {
         let panic = catch_unwind(AssertUnwindSafe(|| drop(built))).unwrap_err();
         assert_eq!(panic.downcast_ref(), Some(&"late"));
         assert_eq!(last.get(), 7);
+        assert_eq!(live_counts(), before);
+    }
+
+    #[test]
+    fn what_reading_a_control_creates_ends_with_it() {
+        let before = live_counts();
+        let built = Built::default();
+        built.read(|_| {
+            Signal::new(0);
+        });
+        drop(built);
         assert_eq!(live_counts(), before);
     }
 

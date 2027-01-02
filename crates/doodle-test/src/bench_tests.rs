@@ -1,12 +1,13 @@
 //! A tick counter replaces the clock, so each phase's result says exactly what it timed.
 
 use crate::bench::control;
+use crate::describe;
 use crate::matrix_tests::Scratch;
 use accesskit::Node;
 use artic_core::Object;
 use artic_core::dispatcher::Dispatcher;
 use artic_core::property::{Affects, Inheritance, Property, PropertyKey, PropertyVisitor};
-use artic_core::reactive::{Signal, effect};
+use artic_core::reactive::{Signal, effect, live_counts};
 use artic_core::tree::{NodeId, TreeKind, UiTree};
 use artic_element::testing::TemplateHost;
 use artic_element::{AccessCx, Element, RenderCx};
@@ -30,11 +31,20 @@ const MEASURE: u64 = 1_000;
 const ARRANGE: u64 = 100;
 const RENDER: u64 = 10;
 const CHANGE: u64 = 1;
+const PHASES: [&str; 6] = [
+    "build",
+    "layout_cold",
+    "layout_again",
+    "draw",
+    "update",
+    "update_accessible",
+];
 
 thread_local! {
     static TICKS: Cell<u64> = const { Cell::new(0) };
     static ALIVE: Cell<usize> = const { Cell::new(0) };
     static NEWEST: Cell<u64> = const { Cell::new(0) };
+    static TIMED: Cell<bool> = const { Cell::new(false) };
 }
 
 fn tick(cost: u64) {
@@ -48,10 +58,12 @@ impl Measurement for Ticks {
     type Value = u64;
 
     fn start(&self) -> u64 {
+        TIMED.set(true);
         TICKS.get()
     }
 
     fn end(&self, start: u64) -> u64 {
+        TIMED.set(false);
         TICKS.get() - start
     }
 
@@ -96,6 +108,7 @@ struct Probe {
     collapsed: bool,
     measured: Cell<bool>,
     hook: Cell<fn(&Probe)>,
+    keeps: Cell<bool>,
     number: u64,
     level: Property<u8>,
     opacity: Property<f32>,
@@ -113,6 +126,7 @@ impl Probe {
             collapsed,
             measured: Cell::new(false),
             hook: Cell::new(|_| {}),
+            keeps: Cell::new(false),
             number: NEWEST.get(),
             level: Property::new(&LEVEL, 0),
             opacity: Property::new(&OPACITY, 1.0),
@@ -130,9 +144,34 @@ impl Probe {
 
     /// Queues work that fails once a newer probe exists.
     fn queue_own_work(&self) {
-        let number = self.number;
-        Dispatcher::post_local(move || {
-            assert_eq!(NEWEST.get(), number, "the work ran in another control");
+        queue_work_of(self.number, self.level);
+    }
+}
+
+fn queue_work_of(number: u64, level: Property<u8>) {
+    Dispatcher::post_local(move || {
+        assert_eq!(NEWEST.get(), number, "the work ran in another control");
+        level.get();
+    });
+}
+
+/// What layout keeps for a probe. As it drops it creates a signal and queues work of its probe.
+struct Kept(u64, Property<u8>);
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        Signal::new(0);
+        queue_work_of(self.0, self.1);
+    }
+}
+
+/// Creates a signal now and another in a task. While the harness checks a control it creates
+/// nothing, because the check refuses a control that leaves more behind with each value.
+fn create_while_timed(_: &Probe) {
+    if TIMED.get() {
+        Signal::new(0);
+        Dispatcher::post_local(|| {
+            Signal::new(0);
         });
     }
 }
@@ -157,6 +196,9 @@ impl Layoutable for Probe {
             tick(FIRST_MEASURE);
         }
         self.hook.get()(self);
+        if self.keeps.get() {
+            cx.set_measured(Kept(self.number, self.level));
+        }
         cx.measure_children(available);
         available
     }
@@ -279,17 +321,17 @@ fn slow(constructor: u64) -> impl Fn(&mut UiTree) -> NodeId {
 #[test]
 fn each_phase_appears_once_and_times_only_its_own_work() {
     let layout = (2 * (MEASURE + ARRANGE)) as f64;
-    let expected = [
-        ("build", (100_000 + TEMPLATE) as f64),
-        ("layout_cold", layout + (2 * FIRST_MEASURE) as f64),
-        ("layout_again", layout),
-        ("draw", (2 * RENDER) as f64),
-        ("update", (CHANGE + RENDER) as f64),
-        ("update_accessible", (CHANGE + RENDER + DESCRIBE) as f64),
+    let ticks = [
+        (100_000 + TEMPLATE) as f64,
+        layout + (2 * FIRST_MEASURE) as f64,
+        layout,
+        (2 * RENDER) as f64,
+        (CHANGE + RENDER) as f64,
+        (CHANGE + RENDER + DESCRIBE) as f64,
     ];
     assert_eq!(
         time(slow(100_000), set_level),
-        expected.map(|(name, ticks)| (name.into(), ticks)).into(),
+        PHASES.map(String::from).into_iter().zip(ticks).collect(),
     );
 }
 
@@ -431,6 +473,65 @@ fn queued_work_of_the_checked_control_stays_out_of_the_next() {
         &[1, 2],
         set_level,
     );
+}
+
+/// Each benchmark runs alone, so the message names the one that leaves something behind.
+#[test]
+fn what_a_control_creates_in_any_benchmark_ends_with_it() {
+    let build = hooked(create_while_timed);
+    for phase in PHASES {
+        let before = live_counts();
+        let results = Scratch::new("owner");
+        control(
+            &mut criterion(&results).with_filter(format!("probe/{phase}$")),
+            "probe",
+            SIZE,
+            1,
+            |tree| {
+                let root = build(tree);
+                create_while_timed(tree.get_as::<Probe>(root).unwrap());
+                root
+            },
+            &[1, 2],
+            |tree, root, value| {
+                create_while_timed(tree.get_as::<Probe>(root).unwrap());
+                set_level(tree, root, value);
+            },
+        );
+        assert_eq!(live_counts(), before, "{phase}");
+    }
+}
+
+#[test]
+fn what_layout_keeps_ends_with_its_control() {
+    let before = live_counts();
+    let results = Scratch::new("kept");
+    control(
+        &mut criterion(&results),
+        "probe",
+        SIZE,
+        1,
+        |tree| {
+            let root = Probe::alloc(tree, true, false);
+            tree.get_as::<Probe>(root).unwrap().keeps.set(true);
+            root
+        },
+        &[1, 2],
+        set_level,
+    );
+    assert_eq!(live_counts(), before);
+}
+
+#[test]
+fn what_a_control_creates_in_describe_ends_with_it() {
+    let before = live_counts();
+    describe(
+        SIZE,
+        hooked(|_| {
+            Signal::new(0);
+        }),
+    );
+    assert_eq!(live_counts(), before);
 }
 
 /// A large batch holds several inputs only in a sample of more than 1,000 iterations, so this
