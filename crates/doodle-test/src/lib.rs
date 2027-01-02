@@ -307,7 +307,7 @@ mod tests {
         assert_eq!(live_counts(), before);
     }
 
-    /// Reads a signal of its builder when the tree drops it.
+    /// Reads a signal of its builder and creates another when the tree drops it.
     #[derive(Debug)]
     struct LastReading(Signal<u8>, Rc<Cell<u8>>);
 
@@ -318,11 +318,12 @@ mod tests {
     impl Drop for LastReading {
         fn drop(&mut self) {
             self.1.set(self.0.get());
+            Signal::new(0);
         }
     }
 
     #[test]
-    fn a_tree_goes_before_its_scope_when_queued_work_panics() {
+    fn a_tree_ends_in_its_scope_when_queued_work_panics() {
         let before = live_counts();
         let last = Rc::new(Cell::new(0));
         let mut built = Built::default();
@@ -398,11 +399,12 @@ mod tests {
         }
     }
 
-    /// A value of a signal that queues a task when its scope ends.
+    /// A value of a signal that creates another signal and queues a task when its scope ends.
     struct ScopeValue(Rc<RefCell<Vec<Moment>>>);
 
     impl Drop for ScopeValue {
         fn drop(&mut self) {
+            Signal::new(0);
             let ran = Rc::clone(&self.0);
             Dispatcher::post_local(move || ran.borrow_mut().push(Moment::ScopeDrop));
         }

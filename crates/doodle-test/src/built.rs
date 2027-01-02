@@ -26,8 +26,8 @@ pub(crate) struct Parts {
 /// Queued work runs in the scope that is active at that moment. So end a control before you build
 /// another, and run the queue only through this type.
 ///
-/// A part may still read a signal of the scope, so the parts go first. The order of the fields
-/// keeps that true when queued work panics.
+/// A part may still read a signal of the scope, so the parts end first, inside the scope. That
+/// holds when code of the control panics too.
 #[derive(Default)]
 pub(crate) struct Built {
     parts: Parts,
@@ -70,9 +70,11 @@ impl Built {
 impl Drop for Built {
     fn drop(&mut self) {
         self.run(|parts| {
-            drop((take(&mut parts.layout), take(&mut parts.pipeline)));
+            // If a step panics, the parts that are left still end here, inside the scope.
+            let parts = take(parts);
+            drop((parts.layout, parts.pipeline));
             finish();
-            drop(take(&mut parts.tree));
+            drop(parts.tree);
             finish();
         });
     }
@@ -88,7 +90,8 @@ impl Default for BuildScope {
 
 impl Drop for BuildScope {
     fn drop(&mut self) {
-        self.0.dispose_if_reachable();
+        // Inside itself, so it also owns what its values create as they drop.
+        self.0.run(|| self.0.dispose());
         finish();
     }
 }
