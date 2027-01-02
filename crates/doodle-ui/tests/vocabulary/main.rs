@@ -308,11 +308,12 @@ fn a_group_must_match_exactly_and_cannot_keep_an_exemption() {
     }
 }
 
+/// Whether the type belongs to a crate that the `doodle` library gives a path.
 fn is_product(path: &str) -> bool {
-    matches!(
-        crate_of(path),
-        "doodle" | "doodle_core" | "doodle_controls" | "doodle_theme"
-    )
+    let mut paths = artic::view::crate_paths();
+    doodle::xaml::add_paths(&mut paths);
+    let root = paths.path_of(crate_of(path));
+    root == "::doodle" || root.starts_with("::doodle::")
 }
 
 fn compare_type(spec: &Spec<'_>, ty: &TypeInfo, infos: &[&ControlInfo]) -> Vec<String> {
