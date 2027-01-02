@@ -64,8 +64,6 @@ class PinTests(unittest.TestCase):
         self.lock.write_text(self.lock_text(OLD, "0.1.0"), encoding="utf-8")
         self.history = {OLD: "ahead", NEW: "identical"}
         self.problem = None
-        self.locked = []
-        self.resolved = []
 
     def package(self, directory):
         (directory / "src").mkdir(parents=True)
@@ -120,24 +118,9 @@ class PinTests(unittest.TestCase):
             packages = tomllib.loads(self.lock.read_text(encoding="utf-8"))["package"]
             for package in packages:
                 package["id"] = f"{package['source'].split('#')[0]}#{package['name']}@{package['version']}"
-            ids = {package["name"]: package["id"] for package in packages} | {"member": "member"}
             if self.problem == "mixed" and updated:
                 packages[0]["source"] = f"git+{URL}?rev={OLD}#{OLD}"
-            packages.append({"id": "member", "name": "member", "version": "0.1.0", "source": None})
-            edges = {p["id"]: [] for p in packages}
-            edges["member"].extend(ids[name] for name in PINS)
-            edges[ids["artic-core"]].append(ids["artic-layout"])
-            extras = self.resolved if updated else self.locked
-            for name, version, users in extras:
-                key = f"{name}-{version}"
-                packages.append({"id": key, "name": name, "version": version, "source": "registry+fixture"})
-                edges[key] = []
-                for user in users:
-                    edges[ids.get(user, user)].append(key)
-            nodes = [{"id": key, "dependencies": deps} for key, deps in edges.items()]
-            output = json.dumps({"version": 1, "workspace_root": str(self.root),
-                                 "workspace_members": ["member"], "packages": packages,
-                                 "resolve": {"nodes": nodes}})
+            output = json.dumps({"version": 1, "workspace_root": str(self.root), "packages": packages})
         return subprocess.CompletedProcess(args, 0, output.encode(), b"")
 
     def prepare(self, revision, code):
@@ -199,46 +182,16 @@ class PinTests(unittest.TestCase):
             self.assertIn("Artic", self.prepare(NEW, 2))
             self.assertEqual(before, self.snapshot())
 
-    def test_shared_changes_are_listed_by_name(self):
-        both = ("member", "artic-core")
-        old = ("other", "1.0.0", both)
-        new = ("other", "1.1.0", both)
-        member = ("other", "1.0.0", ("member",))
-        moved = ("other", "1.1.0", ("member",))
-        separate = ("other", "2.0.0", ("artic-core",))
-        part = ("part", "0.3.0", ("other-1.0.0",))
-        changed = ["Shared package: other 1.0.0 (registry+fixture) -> 1.1.0 (registry+fixture)"]
-        # Cargo does not move a package that only Doodle used, so "new user" checks the rule alone.
-        for case, locked, resolved, expected in [
-            ("moved", [old], [new], changed),
-            ("new user", [member], [new], changed),
-            ("former user", [old], [moved], changed),
-            ("two versions", [member, separate], [moved, separate], changed),
-            ("added", [old], [old, part], ["Shared package: part added -> 0.3.0 (registry+fixture)"]),
-            ("removed", [old, part], [old], ["Shared package: part 0.3.0 (registry+fixture) -> removed"]),
-            ("unchanged", [member], [old], []),
-        ]:
-            with self.subTest(case=case):
-                self.locked, self.resolved = locked, resolved
-                self.toml.write_text(manifest(OLD, "0.1.0"), encoding="utf-8")
-                self.lock.write_text(self.lock_text(OLD, "0.1.0"), encoding="utf-8")
-                self.assertEqual(self.prepare(NEW, 0).splitlines(),
-                                 [f"Artic {OLD} -> {NEW} (version 0.2.0)", *expected])
-
     def test_resolution_or_validation_failure_restores_both_files(self):
         for problem, reason in [
             ("resolution", "resolution failed: note: earlier line\nerror: could not resolve fixture\n"),
             ("metadata", "resolution failed: error: lock file needs an update\n"),
             ("mixed", "Artic"),
             ("github", "gh: Not [31mFound (HTTP 404)"),
-            ("unrelated", "other 1.0.0 (registry+fixture) -> 1.1.0 (registry+fixture)"),
         ]:
             with self.subTest(problem=problem):
                 before = self.snapshot()
                 self.problem = problem
-                if problem == "unrelated":
-                    self.locked = [("other", "1.0.0", ("member",))]
-                    self.resolved = [("other", "1.1.0", ("member",))]
                 self.assertIn(reason, self.prepare(NEW, 2))
                 self.assertEqual({p: data for p, (data, _) in before.items()},
                                  {p: data for p, (data, _) in self.snapshot().items()})
@@ -264,9 +217,12 @@ class PinTests(unittest.TestCase):
             (artic / name / "Cargo.toml").write_text(
                 f'[package]\nname = "{name}"\nversion = "{version}"\nedition = "2024"\n[dependencies]\n'
                 f'{dependencies if name == "artic-layout" else layout}\n', encoding="utf-8")
+        return self.commit(artic)
+
+    def commit(self, folder):
         for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "fixture"]):
-            subprocess.run(["git", *args], cwd=artic, check=True)
-        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=artic).decode().strip()
+            subprocess.run(["git", *args], cwd=folder, check=True)
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=folder).decode().strip()
 
     def prepare_with_cargo(self, code, before, after, newest=False):
         """Move Artic with real Cargo and Git. `before` and `after` are Artic's dependencies. Doodle uses `user`.
@@ -291,6 +247,8 @@ class PinTests(unittest.TestCase):
         self.release("extra", "1.0.0")
         self.release("shared", "1.0.0", leaf="1")
         self.release("user", "1.0.0", shared="1")
+        self.package(home / "forked")
+        self.commit(home / "forked")
         old, new = self.commit_artic("0.1.0", before), self.commit_artic("0.2.0", after)
         self.toml.write_text(manifest(old, "0.1.0"), encoding="utf-8")
         if newest:
@@ -311,28 +269,49 @@ class PinTests(unittest.TestCase):
                              {p: data for p, (data, _) in self.snapshot().items()})
             return report
         self.assertEqual(self.toml.read_text(encoding="utf-8"), manifest(new, "0.2.0"))
-        title, *changes = report.replace("registry+https://github.com/rust-lang/crates.io-index", "crates.io").splitlines()
+        title, *changes = report.splitlines()
         self.assertEqual(title, f"Artic {old} -> {new} (version 0.2.0)")
         return changes
 
     def test_cargo_moves_a_shared_package_that_artic_needs_newer(self):
         self.assertEqual(self.prepare_with_cargo(0, 'shared = "1"', 'shared = "1.1"'), [
-            "Shared package: extra added -> 1.0.0 (crates.io)",
-            "Shared package: leaf 1.0.0 (crates.io) -> removed",
-            "Shared package: shared 1.0.0 (crates.io) -> 1.1.0 (crates.io)",
+            "Added package: extra 1.0.0",
+            "Removed package: leaf 1.0.0",
+            "Changed package: shared 1.0.0 -> 1.1.0",
         ])
 
     def test_cargo_moves_a_package_that_artic_stopped_using(self):
         changes = self.prepare_with_cargo(0, 'shared = "1"\nuser = "1"', 'shared = "=1.0.0"', newest=True)
         self.assertEqual(changes, [
-            "Shared package: extra 1.0.0 (crates.io) -> removed",
-            "Shared package: leaf added -> 1.0.0 (crates.io)",
-            "Shared package: shared 1.1.0 (crates.io) -> 1.0.0 (crates.io)",
-            "Shared package: user 1.1.0 (crates.io) -> 1.0.0 (crates.io)",
+            "Removed package: extra 1.0.0",
+            "Added package: leaf 1.0.0",
+            "Changed package: shared 1.1.0 -> 1.0.0",
+            "Changed package: user 1.1.0 -> 1.0.0",
+        ])
+
+    def test_changes_to_packages_only_artic_uses_are_listed(self):
+        for version in ("0.1.0", "1.0.0", "1.1.0", "2.0.0", "2.1.0"):
+            self.release("pair", version)
+        self.release("forked", "0.1.0")
+        self.release("fresh", "1.0.0")
+        self.release("gone", "1.0.0")
+        forked = self.root.parent / "forked"
+        pairs = 'pair = "0.1"\none = {{ package = "pair", version = "{}" }}\ntwo = {{ package = "pair", version = "{}" }}\n'
+        changes = self.prepare_with_cargo(
+            0,
+            pairs.format("=1.0.0", "=2.0.0") + 'forked = "0.1"\ngone = "1"',
+            pairs.format("1.1", "2.1") + f'forked = {{ git = "{forked.as_uri()}" }}\nfresh = "1"',
+        )
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=forked).decode().strip()
+        self.assertEqual(changes, [
+            f"Changed package: forked 0.1.0 -> 0.1.0 (git+{forked.as_uri()}#{revision})",
+            "Added package: fresh 1.0.0",
+            "Removed package: gone 1.0.0",
+            "Changed package: pair 1.0.0, 2.0.0 -> 1.1.0, 2.1.0",
         ])
 
     def test_cargo_keeps_versions_that_still_fit(self):
-        self.assertEqual(self.prepare_with_cargo(0, 'shared = "1"\nuser = "1"', 'shared = "1"'), [])
+        self.assertEqual(self.prepare_with_cargo(0, 'shared = "1"\nuser = "1"', 'shared = "1"'), ["No other package changed."])
 
     def test_cargo_refuses_to_move_a_package_only_doodle_used(self):
         self.assertIn("(locked to 1.0.0)", self.prepare_with_cargo(2, "", 'shared = "1.1"'))

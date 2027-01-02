@@ -101,7 +101,7 @@ git diff -- Cargo.toml Cargo.lock
 
 To try a specific commit on Artic’s `main`, set `revision` to its full 40-character SHA instead of running the first command. If `prepare` reports an unchanged revision, stop. `prepare` refuses older or divergent revisions. If dependency resolution fails, it restores both files. If `prepare` is killed, run `git restore Cargo.toml Cargo.lock` and start it again.
 
-Review the diff before you build the new code. All Artic entries must share the new revision and version. If Artic needs a newer version of a package it already shares with Doodle, Cargo takes the newest one that fits, and `prepare` lists the change. Check the lockfile for other changes, and look up when each new version was published. A very recent release may still be withdrawn.
+Review the diff before you build the new code. All Artic entries must share the new revision and version. If Artic needs a newer version of a package it already shares with Doodle, Cargo takes the newest one that fits. `prepare` lists every other package that was added, removed or changed, and refuses none of them. Check that Artic explains each change, and look up when each new version was published. A very recent release may still be withdrawn.
 
 If Artic starts to need a newer version of a package that only Doodle used, Cargo stops and says which version it is locked to. Run `cargo update -p <package>` in a separate pull request first.
 

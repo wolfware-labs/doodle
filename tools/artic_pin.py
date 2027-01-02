@@ -13,6 +13,7 @@ import tomllib
 
 
 ARTIC = "https://github.com/wolfware-labs/artic.git"
+CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 MANIFEST = Path("Cargo.toml")
 LOCK = Path("Cargo.lock")
 REVISION = re.compile("[0-9a-f]{40}")
@@ -128,18 +129,18 @@ def metadata():
     return data
 
 
-def reachable(edges, roots, excluded=()):
+def reachable(edges, roots):
     pending = list(roots)
     seen = set()
     while pending:
         package = pending.pop()
-        if package not in seen and package not in excluded:
+        if package not in seen:
             seen.add(package)
             pending.extend(edges[package])
     return seen
 
 
-def package_sets(graph, revision, version):
+def artic_packages(graph, revision, version):
     source = f"git+{ARTIC}?rev={revision}#{revision}"
     artic = set()
     for package in graph["packages"]:
@@ -150,33 +151,28 @@ def package_sets(graph, revision, version):
             artic.add(package["id"])
     if not artic:
         raise ValueError("no Artic packages found in Cargo metadata")
-
-    edges = {node["id"]: node["dependencies"] for node in graph["resolve"]["nodes"]}
-    packages = {p["id"]: p for p in graph["packages"]}
-    independent = reachable(edges, graph["workspace_members"], excluded=artic)
-    doodle = set()
-    for key in independent:
-        package = packages[key]
-        doodle.add((package["name"], f"{package['version']} ({package['source'] or 'path'})"))
-    return doodle, {packages[key]["name"] for key in reachable(edges, artic)}, artic
+    return artic
 
 
-def shared_changes(before, after):
-    (old, old_names, _), (new, new_names, _) = before, after
-    shared = old_names | new_names
+def packages(lock):
+    """Each package in a lock file except Artic's: its name, and its version with any source other than crates.io."""
+    found = set()
+    for package in tomllib.loads(lock.decode())["package"]:
+        source = package.get("source", "path")
+        if not source.startswith(f"git+{ARTIC}?"):
+            found.add((package["name"], package["version"] + ("" if source == CRATES_IO else f" ({source})")))
+    return found
+
+
+def package_changes(before, after):
     changes = []
-    unrelated = []
-    removed, added = old - new, new - old
-    for name in sorted({name for name, _ in removed | added}):
-        was = ", ".join(sorted(v for n, v in removed if n == name))
-        now = ", ".join(sorted(v for n, v in added if n == name))
-        change = f"{name} {was or 'added'} -> {now or 'removed'}"
-        if name in shared:
-            changes.append(change)
+    for name in sorted({name for name, _ in before ^ after}):
+        was = ", ".join(sorted(v for n, v in before - after if n == name))
+        now = ", ".join(sorted(v for n, v in after - before if n == name))
+        if was and now:
+            changes.append(f"Changed package: {name} {was} -> {now}")
         else:
-            unrelated.append(change)
-    if unrelated:
-        raise ValueError("resolution changed packages Artic does not use:\n" + "\n".join(unrelated))
+            changes.append(f"Added package: {name} {now}" if now else f"Removed package: {name} {was}")
     return changes
 
 
@@ -203,21 +199,19 @@ def prepare(revision):
     if not VERSION.fullmatch(version):
         raise ValueError("invalid Artic version")
     updated = update_manifest(original.decode(), manifest, entries, revision, version)
-    before = package_sets(metadata(), old, previous)
-    *_, artic = before
+    artic = artic_packages(metadata(), old, previous)
     try:
         MANIFEST.write_bytes(updated)
-        # Naming Artic's packages unlocks what they used. Cargo still keeps each version that fits.
+        # Naming Artic's packages unlocks what they used. Cargo prefers the locked versions.
         resolution("update", *sorted(artic))
-        after = package_sets(metadata(), revision, version)
-        changes = shared_changes(before, after)
+        artic_packages(metadata(), revision, version)
+        changes = package_changes(packages(lock), packages(LOCK.read_bytes()))
     except BaseException:
         MANIFEST.write_bytes(original)
         LOCK.write_bytes(lock)
         raise
     print(f"Artic {old} -> {revision} (version {version})")
-    for change in changes:
-        print(f"Shared package: {change}")
+    print("\n".join(changes) or "No other package changed.")
 
 
 def ordered_members(graph, names):
