@@ -8,8 +8,23 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 
-[dev-dependencies]
+[dependencies]
 artic-core.workspace = true
+artic-macros.workspace = true
+artic-registry.workspace = true
+
+[dev-dependencies]
+artic-controls.workspace = true
+artic-element.workspace = true
+artic-layout.workspace = true
+artic-platform.workspace = true
+artic-render.workspace = true
+artic-test.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "groups"
+harness = false
 
 [lints]
 workspace = true

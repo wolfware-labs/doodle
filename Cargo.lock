@@ -630,7 +630,16 @@ version = "0.0.0"
 name = "doodle-core"
 version = "0.0.0"
 dependencies = [
+ "artic-controls",
  "artic-core",
+ "artic-element",
+ "artic-layout",
+ "artic-macros",
+ "artic-platform",
+ "artic-registry",
+ "artic-render",
+ "artic-test",
+ "criterion",
 ]
 
 [[package]]
