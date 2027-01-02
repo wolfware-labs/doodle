@@ -107,6 +107,10 @@ impl ColorKey {
 /// Declares one or more color keys and registers each in [`color_keys`].
 /// Give each key one line of documentation.
 ///
+/// Two mistakes still compile: a name that another key uses, and a prefix that a control listing
+/// the key may not use (see [`key_prefix`](crate::key_prefix)). To find them, assert in a test of
+/// your crate that [`registration_problems`](crate::registration_problems) returns an empty list.
+///
 /// ```
 /// use doodle_core::{Semantic, theme_key};
 /// theme_key! {

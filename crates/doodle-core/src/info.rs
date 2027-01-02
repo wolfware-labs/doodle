@@ -10,7 +10,8 @@ use artic_registry::{Duplicate, Registry, TypeInfo, UI_TYPES, crate_of, linkme};
 use crate::keys::{COLOR_KEYS, is_blank};
 use crate::{ColorKey, key_prefix};
 
-/// A control's documentation and theme keys, registered with [`control_info!`](crate::control_info).
+/// A control's documentation and theme keys, registered with
+/// [`control_info!`](crate::control_info).
 ///
 /// Every app keeps the summaries and samples from the control crates it links, even for
 /// controls it never uses. Keep each sample short. If no code names a dependency, Rust
@@ -84,6 +85,11 @@ impl ControlInfo {
 /// The sample path is relative to the file containing the declaration.
 /// The file must exist and contain text. The category and summary must also contain text.
 ///
+/// Four mistakes still compile: a second entry for a control, a key listed twice, a key name that
+/// another declaration uses, and a key whose prefix the control may not use (see
+/// [`key_prefix`](crate::key_prefix)). To find them, assert in a test of your crate that
+/// [`registration_problems`] returns an empty list, as the sample does.
+///
 /// ```
 /// use doodle_core::{Semantic, control_info, theme_key};
 ///
@@ -106,6 +112,9 @@ impl ControlInfo {
 /// assert_eq!(lamp.summary(), "Shows the current state.");
 /// assert_eq!(lamp.sample(), include_str!("samples/lamp.xaml"));
 /// assert!(std::ptr::eq(lamp.color_keys()[0], &LAMP_ON));
+///
+/// let problems = doodle_core::registration_problems();
+/// assert!(problems.is_empty(), "{problems:?}");
 /// ```
 ///
 /// A summary is required.
