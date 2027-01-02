@@ -13,6 +13,7 @@
 //! # }
 //! ```
 
+pub mod chart;
 pub mod geometry;
 pub mod scale;
 
