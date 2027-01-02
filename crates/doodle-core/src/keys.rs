@@ -2,10 +2,24 @@
 
 use artic_registry::linkme;
 
-/// The role of a color in a palette.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum Semantic {
+/// Writes the enum and its list from the same names, so that no role can be missing from the list.
+macro_rules! semantic {
+    ($($(#[doc = $doc:literal])+ $role:ident,)+) => {
+        /// The role of a color in a palette.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[non_exhaustive]
+        pub enum Semantic {
+            $($(#[doc = $doc])+ $role,)+
+        }
+
+        impl Semantic {
+            /// Every role in declaration order.
+            pub const ALL: &'static [Self] = &[$(Self::$role),+];
+        }
+    };
+}
+
+semantic! {
     /// The main background.
     Surface,
     /// A surface above the main background.
@@ -40,29 +54,6 @@ pub enum Semantic {
     Series5,
     /// The sixth chart series.
     Series6,
-}
-
-impl Semantic {
-    /// Every role in declaration order.
-    pub const ALL: [Self; 17] = [
-        Self::Surface,
-        Self::SurfaceRaised,
-        Self::Border,
-        Self::TextStrong,
-        Self::Text,
-        Self::TextMuted,
-        Self::Accent,
-        Self::OnAccent,
-        Self::Success,
-        Self::Warning,
-        Self::Danger,
-        Self::Series1,
-        Self::Series2,
-        Self::Series3,
-        Self::Series4,
-        Self::Series5,
-        Self::Series6,
-    ];
 }
 
 /// A color used to draw a part of a control. Declare it with [`theme_key!`](crate::theme_key).

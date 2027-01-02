@@ -42,8 +42,9 @@ fn linked_keys_keep_their_identity_and_follow_name_order() {
 #[test]
 fn every_semantic_color_has_one_slot_in_declaration_order() {
     use Semantic::*;
+    let all: &[Semantic] = Semantic::ALL;
     assert_eq!(
-        Semantic::ALL,
+        all,
         [
             Surface,
             SurfaceRaised,
@@ -64,9 +65,9 @@ fn every_semantic_color_has_one_slot_in_declaration_order() {
             Series6,
         ]
     );
-    let unique: HashSet<_> = Semantic::ALL.into_iter().collect();
+    let unique: HashSet<_> = all.iter().collect();
     assert_eq!(unique.len(), 17);
-    for (index, color) in Semantic::ALL.into_iter().enumerate() {
-        assert_eq!(color as usize, index, "{color:?}");
+    for (index, color) in all.iter().enumerate() {
+        assert_eq!(*color as usize, index, "{color:?}");
     }
 }
