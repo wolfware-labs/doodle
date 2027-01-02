@@ -240,7 +240,7 @@ impl Staged {
         for file in ["Cargo.toml", "Cargo.lock"] {
             fs::write(root.join(file), fs::read(original.join(file)).unwrap()).unwrap();
         }
-        for dir in ["crates", APP] {
+        for dir in ["crates", "fixtures/registrations", APP] {
             copy_inputs(&original.join(dir), &root.join(dir));
         }
         replace_once(

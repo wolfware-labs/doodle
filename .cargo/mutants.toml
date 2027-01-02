@@ -1,5 +1,6 @@
 # A control can catch a change in the engine.
 test_workspace = true
+exclude_globs = ["fixtures/registrations/**"]
 
 # The baseline covers mutated packages alone. Each mutant runs all workspace tests.
 minimum_test_timeout = 300
