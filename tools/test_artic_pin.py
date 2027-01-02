@@ -105,8 +105,6 @@ class PinTests(unittest.TestCase):
                 self.assertEqual(args[2:], [f"git+{URL}?rev={OLD}#{name}@0.1.0" for name in ARTIC])
                 self.assertEqual(self.toml.read_text(encoding="utf-8"), manifest(NEW, "0.2.0"))
                 self.lock.write_text(self.lock_text(NEW, "0.2.0"), encoding="utf-8")
-                if self.problem == "interrupt":
-                    raise KeyboardInterrupt
                 if self.problem == "resolution":
                     return subprocess.CompletedProcess(args, 101, b"", b"note: earlier line\nerror: could not resolve fixture\n")
                 return subprocess.CompletedProcess(args, 0, b"", b"")
@@ -120,6 +118,8 @@ class PinTests(unittest.TestCase):
                 package["id"] = f"{package['source'].split('#')[0]}#{package['name']}@{package['version']}"
             if self.problem == "mixed" and updated:
                 packages[0]["source"] = f"git+{URL}?rev={OLD}#{OLD}"
+            if self.problem == "version" and updated:
+                packages[0]["version"] = "0.1.0"
             output = json.dumps({"version": 1, "workspace_root": str(self.root), "packages": packages})
         return subprocess.CompletedProcess(args, 0, output.encode(), b"")
 
@@ -186,7 +186,8 @@ class PinTests(unittest.TestCase):
         for problem, reason in [
             ("resolution", "resolution failed: note: earlier line\nerror: could not resolve fixture\n"),
             ("metadata", "resolution failed: error: lock file needs an update\n"),
-            ("mixed", "Artic"),
+            ("mixed", "unexpected Artic source or version for artic-core"),
+            ("version", "unexpected Artic source or version for artic-core"),
             ("github", "gh: Not [31mFound (HTTP 404)"),
         ]:
             with self.subTest(problem=problem):
@@ -316,12 +317,49 @@ class PinTests(unittest.TestCase):
     def test_cargo_refuses_to_move_a_package_only_doodle_used(self):
         self.assertIn("(locked to 1.0.0)", self.prepare_with_cargo(2, "", 'shared = "1.1"'))
 
-    def test_interrupt_after_lock_update_restores_both_files(self):
-        original = self.toml.read_bytes(), self.lock.read_bytes()
-        self.problem = "interrupt"
-        with self.assertRaises(KeyboardInterrupt):
-            self.prepare(NEW, 2)
-        self.assertEqual((self.toml.read_bytes(), self.lock.read_bytes()), original)
+    def pin_files(self):
+        return self.toml.read_bytes(), self.lock.read_bytes()
+
+    def prepare_steps(self, code, stop=None, error=None):
+        """Run `prepare`, raise `error` at the step `stop`, and return the steps that ran.
+
+        A step is the start or the end of a call the script makes after a file changed and before the report.
+        The profiler finds the calls, so a call added later is a step too.
+        """
+        before = self.pin_files()
+        steps = []
+
+        def profile(frame, event, arg):
+            builtin = event.startswith("c_")
+            caller = frame if builtin else frame.f_back
+            if arg is print:
+                sys.setprofile(None)
+            elif caller and caller.f_code.co_filename == str(SCRIPT) and self.pin_files() != before:
+                callee = arg.__name__ if builtin else frame.f_code.co_name
+                steps.append(f"{caller.f_code.co_name}, line {caller.f_lineno}: {event} {callee}")
+                if steps[-1] == stop:
+                    raise error
+
+        sys.setprofile(profile)
+        try:
+            self.assertIn("stopped" if error else "version 0.2.0", self.prepare(NEW, code))
+        finally:
+            sys.setprofile(None)
+        return steps
+
+    def test_a_stop_at_any_step_restores_both_files(self):
+        before = self.pin_files()
+        steps = dict.fromkeys(self.prepare_steps(0))
+        self.assertTrue(steps)
+        for step in steps:
+            for error, outcome in [(OSError("stopped"), contextlib.nullcontext()),
+                                   (KeyboardInterrupt(), self.assertRaises(KeyboardInterrupt))]:
+                with self.subTest(step=step, error=type(error).__name__):
+                    self.toml.write_bytes(before[0])
+                    self.lock.write_bytes(before[1])
+                    with outcome:
+                        self.prepare_steps(2, step, error)
+                    self.assertEqual(self.pin_files(), before)
 
     def check(self, code=1):
         self.assertTrue(SCRIPT.is_file(), "missing check command for the workspace")
