@@ -324,17 +324,17 @@ class PinTests(unittest.TestCase):
         """Run `prepare`, raise `error` at the step `stop`, and return the steps that ran.
 
         A step is the start or the end of a call the script makes after a file changed and before the report.
-        The profiler finds the calls, so a call added later is a step too.
+        The profiler finds the calls, so a call added later is a step too. Only `print` is not: one call prints the report.
         """
+        report = f"Artic {OLD} -> {NEW} (version 0.2.0)"
         before = self.pin_files()
         steps = []
 
         def profile(frame, event, arg):
             builtin = event.startswith("c_")
             caller = frame if builtin else frame.f_back
-            if arg is print:
-                sys.setprofile(None)
-            elif caller and caller.f_code.co_filename == str(SCRIPT) and self.pin_files() != before:
+            if (arg is not print and caller and caller.f_code.co_filename == str(SCRIPT)
+                    and self.pin_files() != before and report not in sys.stdout.getvalue().splitlines()):
                 callee = arg.__name__ if builtin else frame.f_code.co_name
                 steps.append(f"{caller.f_code.co_name}, line {caller.f_lineno}: {event} {callee}")
                 if steps[-1] == stop:
@@ -342,7 +342,7 @@ class PinTests(unittest.TestCase):
 
         sys.setprofile(profile)
         try:
-            self.assertIn("stopped" if error else "version 0.2.0", self.prepare(NEW, code))
+            self.assertIn("stopped" if error else report, self.prepare(NEW, code))
         finally:
             sys.setprofile(None)
         return steps
