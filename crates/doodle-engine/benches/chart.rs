@@ -110,6 +110,7 @@ fn stack_input(offset: usize, rotation: usize) -> Vec<Series> {
                     let y = match i {
                         2 if row < 2 => Some(f64::MAX),
                         _ if i % 100 == 0 => None,
+                        _ if i % 50 == 1 => Some(0.0),
                         _ if i % 2 == 0 => Some(1.0),
                         _ => Some(-2.0),
                     };

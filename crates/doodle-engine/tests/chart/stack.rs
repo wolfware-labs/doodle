@@ -153,6 +153,51 @@ fn overflow_skips_one_point_and_preserves_the_total() {
     }
 }
 
+fn check_third_row<const N: usize>(rows: [[f64; N]; 3], bases: [Option<f64>; N]) {
+    let rising: [f64; N] = std::array::from_fn(|i| i as f64);
+    let mut falling = rising;
+    falling.reverse();
+    for xs in [rising, falling] {
+        let mut input = Vec::from(rows.map(|ys| {
+            let samples: [_; N] = std::array::from_fn(|i| sample(xs[i], Some(ys[i])));
+            Series::numbers("", &samples)
+        }));
+        let expected: Vec<_> = bases
+            .iter()
+            .enumerate()
+            .filter_map(|(i, base)| base.map(|b| point(i, xs[i], b, b + rows[2][i])))
+            .collect();
+        assert_eq!(points(&stack(&input)[2]), expected, "{xs:?} {rows:?}");
+        input.push(Series::numbers("", &[sample(9.0, None)]));
+        assert_eq!(points(&stack(&input)[2]), expected, "{xs:?} {rows:?}");
+    }
+}
+
+#[test]
+fn zeros_follow_the_last_nonzero_reading_or_the_first_for_leading_zeros() {
+    let positive = Some(5.0);
+    let negative = Some(-2.0);
+    for (values, bases) in [
+        ([-3.0, 0.0, -3.0], [negative; 3]),
+        ([0.0, -0.0, -3.0], [negative; 3]),
+        ([0.0, 0.0, 3.0], [positive; 3]),
+        ([0.0, -0.0, 0.0], [positive; 3]),
+        ([-3.0, f64::NAN, 0.0], [negative, None, negative]),
+        ([-3.0, -0.0, 3.0], [negative, negative, positive]),
+        ([3.0, 0.0, -3.0], [positive, positive, negative]),
+    ] {
+        check_third_row([[5.0; 3], [-2.0; 3], values], bases);
+    }
+}
+
+#[test]
+fn a_reading_that_overflows_the_sum_still_sets_the_side_of_a_zero() {
+    check_third_row(
+        [[1.0, 5.0], [f64::MIN, -2.0], [f64::MIN, 0.0]],
+        [None, Some(-2.0)],
+    );
+}
+
 fn by_turn(series: &Series, earlier: &[Series]) -> Vec<Vec<PreparedPoint>> {
     let mut runs = Vec::new();
     let mut run = Vec::new();
@@ -165,10 +210,17 @@ fn by_turn(series: &Series, earlier: &[Series]) -> Vec<Vec<PreparedPoint>> {
         };
         let x = sample.x;
         let turn = series.samples()[..i].iter().filter(|s| s.x == x).count();
+        let negative = series.samples()[..=i]
+            .iter()
+            .rev()
+            .chain(&series.samples()[i + 1..])
+            .filter_map(|s| s.y)
+            .find(|&value| value != 0.0)
+            .is_some_and(|value| value < 0.0);
         let base = earlier
             .iter()
             .filter_map(|row| row.samples().iter().filter(|s| s.x == x).nth(turn)?.y)
-            .filter(|&value| (value < 0.0) == (y < 0.0))
+            .filter(|&value| (value < 0.0) == negative)
             .sum::<f64>();
         run.push(point(i, x, base, base + y));
     }
@@ -176,6 +228,19 @@ fn by_turn(series: &Series, earlier: &[Series]) -> Vec<Vec<PreparedPoint>> {
         runs.push(run);
     }
     runs
+}
+
+fn check_by_turn(input: &[Series]) -> Result<(), TestCaseError> {
+    let result = stack(input);
+    prop_assert_eq!(result.len(), input.len());
+    for (i, row) in result.iter().enumerate() {
+        prop_assert_eq!(row.index(), i);
+        prop_assert_eq!(
+            row.runs().collect::<Vec<_>>(),
+            by_turn(&input[i], &input[..i])
+        );
+    }
+    Ok(())
 }
 
 proptest! {
@@ -195,13 +260,24 @@ proptest! {
                 }
                 Series::numbers("", &samples)
             }).collect();
-            let result = stack(&input);
-            prop_assert_eq!(result.len(), input.len());
-            for (i, row) in result.iter().enumerate() {
-                prop_assert_eq!(row.index(), i);
-                prop_assert_eq!(row.runs().collect::<Vec<_>>(), by_turn(&input[i], &input[..i]));
-            }
+            check_by_turn(&input)?;
         }
+    }
+
+    #[test]
+    fn shared_x_matches_a_search_by_turn(
+        xs in prop::collection::vec(-3i8..=3, 20),
+        rows in prop::collection::vec(
+            prop::collection::vec(prop::option::of(-8i8..=8), 0..=20), 0..8
+        ),
+    ) {
+        let input: Vec<_> = rows.iter().map(|row| {
+            let samples: Vec<_> = xs.iter().zip(row)
+                .map(|(&x, &y)| sample(f64::from(x), y.map(f64::from)))
+                .collect();
+            Series::numbers("", &samples)
+        }).collect();
+        check_by_turn(&input)?;
     }
 
     #[test]

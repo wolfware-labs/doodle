@@ -118,9 +118,13 @@ pub fn prepare(series: &[Series]) -> Vec<PreparedSeries> {
         .collect()
 }
 
-/// Stacks positive and negative readings separately at each x. Zero uses the positive sum.
+/// Stacks positive and negative readings separately at each x.
 /// Repeated x values pair in source order. Gaps take their turn but add nothing.
 /// Each input series gives one result, even when empty.
+///
+/// A zero takes the side of the last nonzero reading before it in its series,
+/// in source order. Leading zeros take the side of the first nonzero reading.
+/// If every reading is zero, the series uses the positive side.
 ///
 /// If a sum overflows, that reading leaves a gap and the sum stays unchanged.
 /// [`Series::samples`] still contains the original reading.
@@ -149,8 +153,11 @@ fn stack_by_index(series: &[Series]) -> Vec<PreparedSeries> {
         .enumerate()
         .map(|(index, row)| {
             let samples = row.samples();
+            let sides = stack_sides(samples);
             totals.resize_with(totals.len().max(samples.len()), Total::default);
-            PreparedSeries::build(index, samples, |i, sample| totals[i].add(sample.y?))
+            PreparedSeries::build(index, samples, |i, sample| {
+                totals[i].add(sample.y?, sides[i])
+            })
         })
         .collect()
 }
@@ -158,7 +165,9 @@ fn stack_by_index(series: &[Series]) -> Vec<PreparedSeries> {
 fn stack_by_x(series: &[Series]) -> Vec<PreparedSeries> {
     let mut order = Vec::new();
     let mut heights = Vec::with_capacity(series.len());
+    let mut sides = Vec::with_capacity(series.len());
     for (row, samples) in series.iter().map(Series::samples).enumerate() {
+        sides.push(stack_sides(samples));
         heights.push(vec![None; samples.len()]);
         for (i, sample) in samples.iter().enumerate() {
             if sample.x.is_finite() {
@@ -176,7 +185,7 @@ fn stack_by_x(series: &[Series]) -> Vec<PreparedSeries> {
             totals.resize_with(totals.len().max(in_row.len()), Total::default);
             for (turn, &(_, row, i)) in in_row.iter().enumerate() {
                 if let Some(y) = series[row].samples()[i].y {
-                    heights[row][i] = totals[turn].add(y);
+                    heights[row][i] = totals[turn].add(y, sides[row][i]);
                 }
             }
         }
@@ -203,6 +212,31 @@ fn shares_x(series: &[Series]) -> bool {
         .all(|row| row.samples().iter().zip(longest).all(|(a, b)| a.x == b.x))
 }
 
+#[derive(Clone, Copy)]
+enum Side {
+    Positive,
+    Negative,
+}
+
+fn stack_sides(samples: &[Sample]) -> Vec<Side> {
+    let mut sides = Vec::with_capacity(samples.len());
+    let mut last = None;
+    for sample in samples {
+        if let Some(y) = sample.y.filter(|&y| y != 0.0) {
+            let side = if y.is_sign_negative() {
+                Side::Negative
+            } else {
+                Side::Positive
+            };
+            if last.replace(side).is_none() {
+                sides.fill(side);
+            }
+        }
+        sides.push(last.unwrap_or(Side::Positive));
+    }
+    sides
+}
+
 #[derive(Default)]
 struct Total {
     positive: f64,
@@ -210,11 +244,10 @@ struct Total {
 }
 
 impl Total {
-    fn add(&mut self, y: f64) -> Option<(f64, f64)> {
-        let sum = if y < 0.0 {
-            &mut self.negative
-        } else {
-            &mut self.positive
+    fn add(&mut self, y: f64, side: Side) -> Option<(f64, f64)> {
+        let sum = match side {
+            Side::Positive => &mut self.positive,
+            Side::Negative => &mut self.negative,
         };
         let base = *sum;
         let top = base + y;
