@@ -158,6 +158,16 @@ fn nearest_distinguishes_extreme_samples_even_when_distances_overflow() {
 }
 
 #[test]
+fn nearest_distinguishes_distances_that_round_to_a_tie() {
+    let wide = 2.0_f64.powi(54);
+    for (low, high, target, index) in [(-wide, wide - 8.0, -3.0, 1), (8.0 - wide, wide, 3.0, 0)] {
+        assert_eq!(target - low, high - target);
+        let points = [sample(low, Some(1.0)), sample(high, Some(2.0))];
+        assert_eq!(Series::numbers("", &points).nearest(target), Some(index));
+    }
+}
+
+#[test]
 fn adjacent_and_subnormal_samples_keep_their_order() {
     for x in [f64::from_bits(1), 1.0, f64::MAX.next_down()] {
         let low = sample(x, Some(2.0));

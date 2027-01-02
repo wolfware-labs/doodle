@@ -1,4 +1,4 @@
-//! Chart samples in source order, including gaps.
+//! Chart series with gaps, stacks and reduction to the plot's columns.
 //!
 //! ```
 //! use doodle_engine::chart::Series;
@@ -79,17 +79,12 @@ impl Series {
     /// assert_eq!(speed.samples()[0].y, None);
     /// ```
     pub fn numbers(name: impl Into<String>, samples: &[Sample]) -> Self {
-        let mut previous = f64::NEG_INFINITY;
-        let mut ascending = true;
+        let ascending = samples.is_sorted_by_key(|s| s.x);
         let samples = samples
             .iter()
-            .map(|&Sample { x, y }| {
-                ascending &= previous <= x;
-                previous = x;
-                Sample {
-                    x,
-                    y: y.filter(|y| x.is_finite() && y.is_finite()),
-                }
+            .map(|&Sample { x, y }| Sample {
+                x,
+                y: y.filter(|y| x.is_finite() && y.is_finite()),
             })
             .collect();
         Self(Arc::new(SeriesData {
@@ -125,8 +120,8 @@ impl Series {
     /// no readings gives `None`.
     ///
     /// For nondecreasing x, a binary search locates the target, then walks
-    /// past gaps. A long gap can span the whole series. Other orders and
-    /// series with a NaN x require a full scan.
+    /// past gaps. A long gap can span the whole series. A falling pair
+    /// or a NaN x next to another sample requires a full scan.
     ///
     /// ```
     /// use doodle_engine::chart::Series;
@@ -159,6 +154,8 @@ impl Series {
     }
 }
 
+// Recover the part lost to rounding so unequal distances that round
+// to the same value don't count as a tie.
 fn subtraction_error(a: f64, b: f64, difference: f64) -> f64 {
     if a.abs() >= b.abs() {
         (a - difference) - b
@@ -168,7 +165,7 @@ fn subtraction_error(a: f64, b: f64, difference: f64) -> f64 {
 }
 
 fn ordered_neighbors(samples: &[Sample], x: f64) -> (Option<usize>, Option<usize>) {
-    let split = samples.partition_point(|s| s.x < x);
+    let split = samples.partition_point(|s| s.x <= x);
     let present = |s: &Sample| s.y.is_some();
     let right = samples[split..].iter().position(present).map(|i| split + i);
     let left = samples[..split].iter().rposition(present).and_then(|last| {
@@ -188,7 +185,7 @@ fn scan_neighbors(samples: &[Sample], x: f64) -> (Option<usize>, Option<usize>) 
         if sample.y.is_none() {
             continue;
         }
-        if sample.x < x {
+        if sample.x <= x {
             if left.is_none_or(|j: usize| sample.x > samples[j].x) {
                 left = Some(i);
             }
@@ -197,4 +194,29 @@ fn scan_neighbors(samples: &[Sample], x: f64) -> (Option<usize>, Option<usize>) 
         }
     }
     (left, right)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Sample, Series};
+
+    #[test]
+    fn ascending_requires_each_x_to_be_at_least_the_previous_one() {
+        for (xs, expected) in [
+            (&[][..], true),
+            (&[f64::NAN], true),
+            (&[1.0, 2.0, 5.0], true),
+            (&[1.0, 1.0, 2.0], true),
+            (&[0.0, -0.0], true),
+            (&[2.0, 1.0], false),
+            (&[1.0, 3.0, 2.0], false),
+            (&[f64::NAN, 1.0], false),
+            (&[1.0, f64::NAN], false),
+        ] {
+            let samples: Vec<_> = xs.iter().map(|&x| Sample { x, y: Some(1.0) }).collect();
+            let series = Series::numbers("", &samples);
+            assert_eq!(series.0.ascending, expected, "{xs:?}");
+        }
+        assert!(Series::new("", &[3.0, 1.0]).0.ascending);
+    }
 }

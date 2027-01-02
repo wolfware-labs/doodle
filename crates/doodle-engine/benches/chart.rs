@@ -1,4 +1,4 @@
-//! Measures chart calculations on original samples.
+//! Measures chart series, searches, stacks and reduction.
 
 use std::hint::black_box;
 
@@ -55,21 +55,32 @@ fn series(c: &mut Criterion) {
         )
     });
 
+    let shift = 250_000.0;
+    for sample in &mut points {
+        sample.x -= shift;
+    }
+    let centered = Series::numbers("centered", &points);
+    for sample in &mut points {
+        sample.x += shift;
+    }
     let mut targets: [f64; 100] =
-        std::array::from_fn(|i| (i as f64 - 1.0) * 5_203.0 + (i % 3) as f64 * 0.25);
+        std::array::from_fn(|i| (i as f64 - 1.0) * 5_203.0 + (i % 3) as f64 * 0.25 - shift);
+    targets[98] = -0.5;
     targets[99] = f64::NAN;
-    assert_eq!(samples.nearest(targets[99]), None);
-    for &x in &targets[..99] {
-        let index = 2 * (x as usize).min(MILLION / 2 - 1);
+    assert_eq!(centered.nearest(0.0), Some(500_001));
+    assert_eq!(centered.nearest(targets[98]), Some(499_998));
+    assert_eq!(centered.nearest(targets[99]), None);
+    for &x in &targets[..98] {
+        let index = 2 * ((x + shift) as usize).min(MILLION / 2 - 1);
         assert_eq!(
-            samples.nearest(x),
+            centered.nearest(x),
             Some(index + usize::from(index.is_multiple_of(100)))
         );
     }
     group.bench_function("nearest_repeated", |b| {
         b.iter(|| {
             for &x in black_box(&targets) {
-                black_box(samples.nearest(x));
+                black_box(centered.nearest(x));
             }
         })
     });
