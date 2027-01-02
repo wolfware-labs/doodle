@@ -33,7 +33,7 @@ use artic_layout::{LayoutManager, LayoutStats, PixelGrid, Size};
 use artic_platform::{Frame, FrameServices, Pipeline};
 use artic_render::{Command, Compositor, PhysicalSize, Scene, SceneItem};
 use criterion::measurement::Measurement;
-use criterion::{BatchSize, Criterion};
+use criterion::{BatchSize, BenchmarkGroup, Criterion};
 use std::iter::once;
 
 /// Times one control in six benchmarks.
@@ -49,8 +49,12 @@ use std::iter::once;
 ///
 /// `build` also times adding each new property to a scope, as Artic does for a template. A frame is
 /// waiting tasks and effects, the template pass, layout and drawing. Dropping it is timed too.
-/// The layout and draw benchmarks do not run the tasks they queue. The next frame does. A task that
-/// always queues itself again keeps this from returning, as it would freeze an app.
+/// Tasks that layout or drawing queues are not timed in the layout and draw benchmarks. A timed
+/// frame runs those of the frame before it. A task that always queues itself again keeps this from
+/// returning, as it would freeze an app.
+///
+/// Only one control is alive at a time. The one that was checked is timed first and then ends.
+/// `build` and `layout_cold` come last, with a new control for each iteration.
 ///
 /// `elements` is how many elements layout places, the root and its template parts included.
 /// Collapsed elements do not count.
@@ -61,9 +65,8 @@ use std::iter::once;
 /// same every time it follows the same value. A result is the mean over the steps, so choose
 /// values that cost about the same.
 ///
-/// `set` must reach the control only through the tree and the root it is given. `build` runs
-/// again for other benchmarks and replaces what it stores anywhere else. `set` must also free what
-/// it creates, because it runs thousands of times. Only signals, memos, effects and scopes are
+/// `set` must reach the control only through the tree and the root it is given. It must also free
+/// what it creates, because it runs thousands of times. Only signals, memos, effects and scopes are
 /// checked.
 ///
 /// Fonts and shaping plans stay cached between iterations, in `layout_cold` too. The text itself is
@@ -94,42 +97,23 @@ pub fn control<N: Into<NodeId>, V, M: Measurement>(
         control.check(elements, &mut changes)?;
         Ok(control)
     });
-    let mut control = match checked {
+    let control = match checked {
         Ok(control) => control,
         Err(error) => panic!("{name}: {error}"),
     };
     let mut group = c.benchmark_group(name);
-    group.bench_function("build", |b| {
-        b.iter_batched_ref(
-            Built::default,
-            |built| {
-                let root = built.build(&build);
-                built.settle(&control.types, root);
-            },
-            BatchSize::LargeInput,
-        );
-    });
-    group.bench_function("layout_cold", |b| {
-        b.iter_batched_ref(
-            || {
-                let mut built = Built::default();
-                let root = built.build(&build);
-                built.settle(&control.types, root);
-                (built, root, LayoutManager::default())
-            },
-            |(built, root, layout)| {
-                lay_out(
-                    layout,
-                    &mut built.tree,
-                    &control.types,
-                    *root,
-                    size,
-                    &mut *control.text,
-                )
-            },
-            BatchSize::LargeInput,
-        );
-    });
+    time_checked(&mut group, control, &mut changes);
+    time_new(&mut group, size, &build);
+    group.finish();
+}
+
+/// Times the control that was checked. It ends here, because its queued work could otherwise run
+/// in a control that is built later.
+fn time_checked<V, M: Measurement>(
+    group: &mut BenchmarkGroup<'_, M>,
+    mut control: Mounted,
+    changes: &mut Changes<'_, V, impl Fn(&mut UiTree, NodeId, &V)>,
+) {
     group.bench_function("layout_again", |b| {
         let nodes = control.nodes();
         let mut layout = LayoutManager::default();
@@ -169,7 +153,41 @@ pub fn control<N: Into<NodeId>, V, M: Measurement>(
             control.frame(Some(&mut reader))
         });
     });
-    group.finish();
+}
+
+/// Times a new control in each iteration. Each one ends before the next is built, for the same
+/// reason.
+fn time_new<N: Into<NodeId>, M: Measurement>(
+    group: &mut BenchmarkGroup<'_, M>,
+    size: PhysicalSize,
+    build: &impl Fn(&mut UiTree) -> N,
+) {
+    let types = ElementTypes::from_link_time();
+    let mut text = artic_test::text::engine();
+    group.bench_function("build", |b| {
+        b.iter_batched_ref(
+            Built::default,
+            |built| {
+                let root = built.build(build);
+                built.settle(&types, root);
+            },
+            BatchSize::PerIteration,
+        );
+    });
+    group.bench_function("layout_cold", |b| {
+        b.iter_batched_ref(
+            || {
+                let mut built = Built::default();
+                let root = built.build(build);
+                built.settle(&types, root);
+                (built, root, LayoutManager::default())
+            },
+            |(built, root, layout)| {
+                lay_out(layout, &mut built.tree, &types, *root, size, &mut text)
+            },
+            BatchSize::PerIteration,
+        );
+    });
 }
 
 /// The values a benchmark goes through, from the last back to the first.

@@ -18,6 +18,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::time::Duration;
 
 const SIZE: PhysicalSize = PhysicalSize::new(32, 24);
@@ -32,6 +33,8 @@ const CHANGE: u64 = 1;
 
 thread_local! {
     static TICKS: Cell<u64> = const { Cell::new(0) };
+    static ALIVE: Cell<usize> = const { Cell::new(0) };
+    static NEWEST: Cell<u64> = const { Cell::new(0) };
 }
 
 fn tick(cost: u64) {
@@ -60,8 +63,9 @@ impl Measurement for Ticks {
         0
     }
 
+    /// Criterion writes no result for a benchmark that took nothing, so this never gives zero.
     fn to_f64(&self, value: &u64) -> f64 {
-        *value as f64
+        (*value as f64).max(1e-9)
     }
 
     fn formatter(&self) -> &dyn ValueFormatter {
@@ -84,13 +88,15 @@ impl ValueFormatter for Ticks {
 }
 
 /// An element that counts how often it is laid out, drawn and described. Its first measure costs
-/// more than the later ones. Without paint it records only an empty layer.
+/// more than the later ones. Without paint it records only an empty layer. `hook` runs whenever it
+/// is measured, drawn or described.
 #[derive(Debug)]
 struct Probe {
     paints: bool,
     collapsed: bool,
     measured: Cell<bool>,
-    queues: Cell<bool>,
+    hook: Cell<fn(&Probe)>,
+    number: u64,
     level: Property<u8>,
     opacity: Property<f32>,
 }
@@ -100,11 +106,14 @@ static OPACITY: PropertyKey<f32> = PropertyKey::new("Opacity", Affects::RENDER, 
 
 impl Probe {
     fn alloc(tree: &mut UiTree, paints: bool, collapsed: bool) -> NodeId {
+        ALIVE.set(ALIVE.get() + 1);
+        NEWEST.set(NEWEST.get() + 1);
         tree.alloc_typed(Self {
             paints,
             collapsed,
             measured: Cell::new(false),
-            queues: Cell::new(false),
+            hook: Cell::new(|_| {}),
+            number: NEWEST.get(),
             level: Property::new(&LEVEL, 0),
             opacity: Property::new(&OPACITY, 1.0),
         })
@@ -112,13 +121,25 @@ impl Probe {
     }
 
     fn queue_work(&self) {
-        if self.queues.get() {
-            let level = self.level;
-            Dispatcher::post_local(move || {
-                level.get();
-                tick(EFFECT);
-            });
-        }
+        let level = self.level;
+        Dispatcher::post_local(move || {
+            level.get();
+            tick(EFFECT);
+        });
+    }
+
+    /// Queues work that fails once a newer probe exists.
+    fn queue_own_work(&self) {
+        let number = self.number;
+        Dispatcher::post_local(move || {
+            assert_eq!(NEWEST.get(), number, "the work ran in another control");
+        });
+    }
+}
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        ALIVE.set(ALIVE.get() - 1);
     }
 }
 
@@ -135,7 +156,7 @@ impl Layoutable for Probe {
         if !self.measured.replace(true) {
             tick(FIRST_MEASURE);
         }
-        self.queue_work();
+        self.hook.get()(self);
         cx.measure_children(available);
         available
     }
@@ -153,7 +174,7 @@ impl Layoutable for Probe {
 impl Element for Probe {
     fn render(&self, cx: &mut RenderCx<'_>, scene: &mut SceneBuilder) {
         tick(RENDER);
-        self.queue_work();
+        self.hook.get()(self);
         if self.paints {
             scene.fill(
                 Rect::from_size(cx.size()),
@@ -173,6 +194,7 @@ impl Element for Probe {
 
     fn accessibility(&self, cx: &AccessCx<'_>) -> Node {
         tick(DESCRIBE);
+        self.hook.get()(self);
         cx.container()
     }
 }
@@ -213,6 +235,14 @@ fn criterion(results: &Scratch) -> Criterion<Ticks> {
         .measurement_time(Duration::from_millis(1))
 }
 
+/// A list of Criterion's result, with one number per sample: `iters` or `times`.
+fn sample(phase: &Path, key: &str) -> Vec<f64> {
+    let sample = fs::read(phase.join("new/sample.json")).unwrap();
+    let sample: serde_json::Value = serde_json::from_slice(&sample).unwrap();
+    let values = sample[key].as_array().unwrap();
+    values.iter().map(|value| value.as_f64().unwrap()).collect()
+}
+
 /// Ticks per iteration of each phase, by the name of its results folder.
 fn time(
     build: impl Fn(&mut UiTree) -> NodeId,
@@ -232,12 +262,7 @@ fn time(
         .unwrap()
         .map(|phase| {
             let phase = phase.unwrap();
-            let sample = fs::read(phase.path().join("new/sample.json")).unwrap();
-            let sample: serde_json::Value = serde_json::from_slice(&sample).unwrap();
-            let sum = |key: &str| -> f64 {
-                let values = sample[key].as_array().unwrap();
-                values.iter().map(|value| value.as_f64().unwrap()).sum()
-            };
+            let sum = |key| sample(&phase.path(), key).iter().sum::<f64>();
             let name = phase.file_name().into_string().unwrap();
             (name, sum("times") / sum("iters"))
         })
@@ -369,7 +394,8 @@ fn work_queued_by_layout_and_drawing_is_not_timed_there() {
     let times = time(
         |tree| {
             let root = Probe::alloc(tree, true, false);
-            tree.get_as::<Probe>(root).unwrap().queues.set(true);
+            let probe = tree.get_as::<Probe>(root).unwrap();
+            probe.hook.set(Probe::queue_work);
             for _ in 0..2 {
                 let child = Probe::alloc(tree, true, false);
                 tree.link_both(root, None, child).unwrap();
@@ -382,6 +408,60 @@ fn work_queued_by_layout_and_drawing_is_not_timed_there() {
     assert_eq!(times["layout_cold"], (layout + 3 * FIRST_MEASURE) as f64);
     assert_eq!(times["layout_again"], layout as f64);
     assert_eq!(times["draw"], (3 * RENDER) as f64);
+}
+
+fn hooked(hook: fn(&Probe)) -> impl Fn(&mut UiTree) -> NodeId {
+    move |tree| {
+        let root = Probe::alloc(tree, true, false);
+        tree.get_as::<Probe>(root).unwrap().hook.set(hook);
+        root
+    }
+}
+
+#[test]
+fn queued_work_of_the_checked_control_stays_out_of_the_next() {
+    let results = Scratch::new("checked");
+    let build = hooked(Probe::queue_own_work);
+    control(
+        &mut criterion(&results),
+        "probe",
+        SIZE,
+        1,
+        build,
+        &[1, 2],
+        set_level,
+    );
+}
+
+/// A large batch holds several inputs only in a sample of more than 1,000 iterations, so this
+/// measures for longer until it has one.
+#[test]
+fn only_one_control_is_alive_at_a_time() {
+    let build = hooked(Probe::queue_own_work);
+    for phase in ["build", "layout_cold"] {
+        let mut time = Duration::from_secs(1);
+        let mut longest = 0.0;
+        while longest <= 1_000.0 {
+            let results = Scratch::new("alive");
+            control(
+                &mut criterion(&results)
+                    .with_filter(format!("probe/{phase}"))
+                    .measurement_time(time),
+                "probe",
+                SIZE,
+                1,
+                |tree| {
+                    assert_eq!(ALIVE.get(), 0, "another control is still alive");
+                    build(tree)
+                },
+                &[1, 2],
+                set_level,
+            );
+            let iters = sample(&results.0.join("probe").join(phase), "iters");
+            longest = iters.into_iter().fold(0.0, f64::max);
+            time *= 2;
+        }
+    }
 }
 
 #[test]
