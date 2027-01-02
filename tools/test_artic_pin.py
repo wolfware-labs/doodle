@@ -19,6 +19,7 @@ NEW = "2" * 40
 TIP = "3" * 40
 URL = "https://github.com/wolfware-labs/artic.git"
 PINS = ("artic-core", "artic-test")
+ARTIC = ("artic-core", "artic-layout", "artic-test")
 CREDENTIALS = (
     "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
     "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_RUNTIME_TOKEN",
@@ -47,9 +48,9 @@ class PinTests(unittest.TestCase):
         self.root = Path(folder) / "workspace"
         self.root.mkdir()
         self.enterContext(contextlib.chdir(self.root))
-        # Every test starts without the caller's Cargo and Rust settings. Rustup needs these two to find the toolchain.
+        # Every test starts without the caller's Cargo, Git and Rust settings. Rustup needs these two to find the toolchain.
         env = {key: value for key, value in os.environ.items()
-               if not key.startswith(("CARGO", "RUST")) or key in ("RUSTUP_HOME", "RUSTUP_TOOLCHAIN")}
+               if not key.startswith(("CARGO", "GIT_", "RUST")) or key in ("RUSTUP_HOME", "RUSTUP_TOOLCHAIN")}
         env.update(CARGO_HOME=str(Path(folder) / "home"), CARGO_TARGET_DIR=str(Path(folder) / "build"),
                    CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="1")
         self.enterContext(patch.dict(os.environ, env, clear=True))
@@ -78,7 +79,7 @@ class PinTests(unittest.TestCase):
     def lock_text(revision, version):
         return "version = 4\n" + "".join(
             f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
-            f'source = "git+{URL}?rev={revision}#{revision}"\n' for name in PINS
+            f'source = "git+{URL}?rev={revision}#{revision}"\n' for name in ARTIC
         )
 
     def snapshot(self):
@@ -102,29 +103,37 @@ class PinTests(unittest.TestCase):
                 base = endpoint.split("/")[-1].split("...")[0]
                 output = json.dumps({"status": self.history[base]})
         else:
-            self.assertEqual(args[:2], ["cargo", "metadata"])
-            if "--locked" not in args:
+            if args[:2] == ["cargo", "update"]:
+                self.assertEqual(args[2:], [f"git+{URL}?rev={OLD}#{name}@0.1.0" for name in ARTIC])
                 self.assertEqual(self.toml.read_text(encoding="utf-8"), manifest(NEW, "0.2.0"))
                 self.lock.write_text(self.lock_text(NEW, "0.2.0"), encoding="utf-8")
                 if self.problem == "interrupt":
                     raise KeyboardInterrupt
                 if self.problem == "resolution":
                     return subprocess.CompletedProcess(args, 101, b"", b"note: earlier line\nerror: could not resolve fixture\n")
+                return subprocess.CompletedProcess(args, 0, b"", b"")
+            self.assertEqual(args[:2], ["cargo", "metadata"])
+            self.assertIn("--locked", args)
+            updated = NEW in self.lock.read_text(encoding="utf-8")
+            if self.problem == "metadata" and updated:
+                return subprocess.CompletedProcess(args, 101, b"", b"error: lock file needs an update\n")
             packages = tomllib.loads(self.lock.read_text(encoding="utf-8"))["package"]
             for package in packages:
-                package["id"] = package["name"]
-            if self.problem == "mixed" and "--locked" not in args:
+                package["id"] = f"{package['source'].split('#')[0]}#{package['name']}@{package['version']}"
+            ids = {package["name"]: package["id"] for package in packages} | {"member": "member"}
+            if self.problem == "mixed" and updated:
                 packages[0]["source"] = f"git+{URL}?rev={OLD}#{OLD}"
             packages.append({"id": "member", "name": "member", "version": "0.1.0", "source": None})
             edges = {p["id"]: [] for p in packages}
-            edges["member"].extend(PINS)
-            extras = self.locked if "--locked" in args else self.resolved
+            edges["member"].extend(ids[name] for name in PINS)
+            edges[ids["artic-core"]].append(ids["artic-layout"])
+            extras = self.resolved if updated else self.locked
             for name, version, users in extras:
                 key = f"{name}-{version}"
                 packages.append({"id": key, "name": name, "version": version, "source": "registry+fixture"})
                 edges[key] = []
                 for user in users:
-                    edges[user].append(key)
+                    edges[ids.get(user, user)].append(key)
             nodes = [{"id": key, "dependencies": deps} for key, deps in edges.items()]
             output = json.dumps({"version": 1, "workspace_root": str(self.root),
                                  "workspace_members": ["member"], "packages": packages,
@@ -199,6 +208,7 @@ class PinTests(unittest.TestCase):
         separate = ("other", "2.0.0", ("artic-core",))
         part = ("part", "0.3.0", ("other-1.0.0",))
         changed = ["Shared package: other 1.0.0 (registry+fixture) -> 1.1.0 (registry+fixture)"]
+        # Cargo does not move a package that only Doodle used, so "new user" checks the rule alone.
         for case, locked, resolved, expected in [
             ("moved", [old], [new], changed),
             ("new user", [member], [new], changed),
@@ -218,6 +228,7 @@ class PinTests(unittest.TestCase):
     def test_resolution_or_validation_failure_restores_both_files(self):
         for problem, reason in [
             ("resolution", "resolution failed: note: earlier line\nerror: could not resolve fixture\n"),
+            ("metadata", "resolution failed: error: lock file needs an update\n"),
             ("mixed", "Artic"),
             ("github", "gh: Not [31mFound (HTTP 404)"),
             ("unrelated", "other 1.0.0 (registry+fixture) -> 1.1.0 (registry+fixture)"),
@@ -231,6 +242,100 @@ class PinTests(unittest.TestCase):
                 self.assertIn(reason, self.prepare(NEW, 2))
                 self.assertEqual({p: data for p, (data, _) in before.items()},
                                  {p: data for p, (data, _) in self.snapshot().items()})
+
+    def release(self, name, version, **needs):
+        folder = self.root.parent / "crates-io" / f"{name}-{version}"
+        self.package(folder)
+        dependencies = "".join(f'{need} = "{wanted}"\n' for need, wanted in needs.items())
+        (folder / "Cargo.toml").write_text(
+            f'[package]\nname = "{name}"\nversion = "{version}"\nedition = "2024"\n[dependencies]\n{dependencies}', encoding="utf-8")
+        (folder / ".cargo-checksum.json").write_text('{"files": {}}', encoding="utf-8")
+
+    def release_newer_versions(self):
+        self.release("shared", "1.1.0", extra="1")
+        self.release("user", "1.1.0", shared="1.1")
+
+    def commit_artic(self, version, dependencies):
+        artic = self.root.parent / "artic"
+        layout = f'artic-layout = {{ path = "../artic-layout", version = "{version}" }}'
+        for name in ARTIC:
+            (artic / name / "src").mkdir(parents=True, exist_ok=True)
+            (artic / name / "src/lib.rs").write_text("", encoding="utf-8")
+            (artic / name / "Cargo.toml").write_text(
+                f'[package]\nname = "{name}"\nversion = "{version}"\nedition = "2024"\n[dependencies]\n'
+                f'{dependencies if name == "artic-layout" else layout}\n', encoding="utf-8")
+        for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "fixture"]):
+            subprocess.run(["git", *args], cwd=artic, check=True)
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=artic).decode().strip()
+
+    def prepare_with_cargo(self, code, before, after, newest=False):
+        """Move Artic with real Cargo and Git. `before` and `after` are Artic's dependencies. Doodle uses `user`.
+
+        Nothing leaves the machine: Git reads Artic's address from a local repository and may use no other protocol.
+        Cargo reads crates.io from a folder.
+        """
+        home = self.root.parent
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(home / "key")], check=True)
+        (home / "gitconfig").write_text(
+            f'[user]\nname = fixture\nemail = fixture@example.com\nsigningKey = "{(home / "key.pub").as_posix()}"\n'
+            '[gpg]\nformat = ssh\n[commit]\ngpgSign = true\n'
+            f'[url "{(home / "artic").as_uri()}"]\ninsteadOf = {URL}\n', encoding="utf-8")
+        self.enterContext(patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(home / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file",
+                                     CARGO_NET_GIT_FETCH_WITH_CLI="true", CARGO_NET_OFFLINE="false"))
+        Path(".cargo").mkdir()
+        Path(".cargo/config.toml").write_text(
+            f'[source.crates-io]\nreplace-with = "folder"\n[source.folder]\ndirectory = "{(home / "crates-io").as_posix()}"\n',
+            encoding="utf-8")
+        self.append("doodle-core", '[dependencies]\nartic-core.workspace = true\nartic-test.workspace = true\nuser = "1"\n')
+        self.release("leaf", "1.0.0")
+        self.release("extra", "1.0.0")
+        self.release("shared", "1.0.0", leaf="1")
+        self.release("user", "1.0.0", shared="1")
+        old, new = self.commit_artic("0.1.0", before), self.commit_artic("0.2.0", after)
+        self.toml.write_text(manifest(old, "0.1.0"), encoding="utf-8")
+        if newest:
+            self.release_newer_versions()
+        subprocess.run(["cargo", "generate-lockfile"], check=True)
+        if not newest:
+            self.release_newer_versions()
+        files, run = self.snapshot(), subprocess.run
+
+        def forge(args, **kwargs):
+            if args[0] != "gh":
+                return run(args, **kwargs)
+            return self.response([arg.replace(old, OLD).replace(new, NEW) for arg in args])
+
+        report = self.invoke(forge, code, "prepare", new)
+        if code:
+            self.assertEqual({p: data for p, (data, _) in files.items()},
+                             {p: data for p, (data, _) in self.snapshot().items()})
+            return report
+        self.assertEqual(self.toml.read_text(encoding="utf-8"), manifest(new, "0.2.0"))
+        title, *changes = report.replace("registry+https://github.com/rust-lang/crates.io-index", "crates.io").splitlines()
+        self.assertEqual(title, f"Artic {old} -> {new} (version 0.2.0)")
+        return changes
+
+    def test_cargo_moves_a_shared_package_that_artic_needs_newer(self):
+        self.assertEqual(self.prepare_with_cargo(0, 'shared = "1"', 'shared = "1.1"'), [
+            "Shared package: extra added -> 1.0.0 (crates.io)",
+            "Shared package: leaf 1.0.0 (crates.io) -> removed",
+            "Shared package: shared 1.0.0 (crates.io) -> 1.1.0 (crates.io)",
+        ])
+
+    def test_cargo_moves_a_package_that_artic_stopped_using(self):
+        changes = self.prepare_with_cargo(0, 'shared = "1"\nuser = "1"', 'shared = "=1.0.0"', newest=True)
+        self.assertEqual(changes, [
+            "Shared package: extra 1.0.0 (crates.io) -> removed",
+            "Shared package: leaf added -> 1.0.0 (crates.io)",
+            "Shared package: shared 1.1.0 (crates.io) -> 1.0.0 (crates.io)",
+            "Shared package: user 1.1.0 (crates.io) -> 1.0.0 (crates.io)",
+        ])
+
+    def test_cargo_keeps_versions_that_still_fit(self):
+        self.assertEqual(self.prepare_with_cargo(0, 'shared = "1"\nuser = "1"', 'shared = "1"'), [])
+
+    def test_cargo_refuses_to_move_a_package_only_doodle_used(self):
+        self.assertIn("(locked to 1.0.0)", self.prepare_with_cargo(2, "", 'shared = "1.1"'))
 
     def test_interrupt_after_lock_update_restores_both_files(self):
         original = self.toml.read_bytes(), self.lock.read_bytes()
@@ -286,7 +391,7 @@ class PinTests(unittest.TestCase):
 
     def test_only_the_toolchain_settings_of_the_caller_are_kept(self):
         kept = {"PATH": "caller path", "RUSTUP_HOME": "caller home", "RUSTUP_TOOLCHAIN": "caller toolchain"}
-        dropped = dict.fromkeys(("CARGO", "CARGO_BUILD_TARGET", "RUSTC", "RUSTFLAGS", "RUSTUP_LOG"), "caller")
+        dropped = dict.fromkeys(("CARGO", "CARGO_BUILD_TARGET", "GIT_DIR", "RUSTC", "RUSTFLAGS", "RUSTUP_LOG"), "caller")
         with self.started_with(**kept, **dropped):
             self.assertEqual({key: os.environ.get(key) for key in kept}, kept)
             self.assertEqual(os.environ.keys() & dropped, set())

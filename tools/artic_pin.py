@@ -114,11 +114,15 @@ def cargo(*args, stderr=subprocess.PIPE):
     return subprocess.run(["cargo", *args], env=env, stdout=subprocess.PIPE, stderr=stderr)
 
 
-def metadata(*args):
-    result = cargo("metadata", "--format-version", "1", "--all-features", *args)
+def resolution(*args):
+    result = cargo(*args)
     if result.returncode:
         raise ValueError("resolution failed: " + result.stderr.decode(errors="replace"))
-    data = json.loads(result.stdout)
+    return result.stdout
+
+
+def metadata():
+    data = json.loads(resolution("metadata", "--format-version", "1", "--all-features", "--locked"))
     if data["version"] != 1 or Path(data["workspace_root"]) != Path.cwd():
         raise ValueError("unexpected Cargo workspace or metadata version")
     return data
@@ -154,11 +158,11 @@ def package_sets(graph, revision, version):
     for key in independent:
         package = packages[key]
         doodle.add((package["name"], f"{package['version']} ({package['source'] or 'path'})"))
-    return doodle, {packages[key]["name"] for key in reachable(edges, artic)}
+    return doodle, {packages[key]["name"] for key in reachable(edges, artic)}, artic
 
 
 def shared_changes(before, after):
-    (old, old_names), (new, new_names) = before, after
+    (old, old_names, _), (new, new_names, _) = before, after
     shared = old_names | new_names
     changes = []
     unrelated = []
@@ -199,9 +203,12 @@ def prepare(revision):
     if not VERSION.fullmatch(version):
         raise ValueError("invalid Artic version")
     updated = update_manifest(original.decode(), manifest, entries, revision, version)
-    before = package_sets(metadata("--locked"), old, previous)
+    before = package_sets(metadata(), old, previous)
+    *_, artic = before
     try:
         MANIFEST.write_bytes(updated)
+        # Naming Artic's packages unlocks what they used. Cargo still keeps each version that fits.
+        resolution("update", *sorted(artic))
         after = package_sets(metadata(), revision, version)
         changes = shared_changes(before, after)
     except BaseException:
@@ -256,7 +263,7 @@ def build_failure(build, packages):
 
 
 def check():
-    graph = metadata("--locked")
+    graph = metadata()
     packages = {p["id"]: p["name"] for p in graph["packages"]}
     order = ordered_members(graph, packages)
     for name in order:
