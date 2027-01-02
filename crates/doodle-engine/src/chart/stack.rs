@@ -100,9 +100,13 @@ impl PreparedSeries {
 /// Starts every reading at zero. Each input series gives one result, even when empty.
 ///
 /// ```
+/// # fn main() -> Result<(), &'static str> {
 /// use doodle_engine::chart::{Series, prepare};
 /// let rows = prepare(&[Series::new("A", &[3.0]), Series::new("B", &[2.0])]);
-/// assert_eq!(rows[1].runs().next().unwrap()[0].base, 0.0);
+/// let point = rows[1].runs().flatten().next().ok_or("missing reading")?;
+/// assert_eq!(point.base, 0.0);
+/// # Ok(())
+/// # }
 /// ```
 pub fn prepare(series: &[Series]) -> Vec<PreparedSeries> {
     series
@@ -121,62 +125,86 @@ pub fn prepare(series: &[Series]) -> Vec<PreparedSeries> {
 /// If a sum overflows, that reading leaves a gap and the sum stays unchanged.
 /// [`Series::samples`] still contains the original reading.
 ///
-/// Prefer series that share x values. Each row visits all accumulated totals.
-/// With disjoint x values, the work grows quadratically in the number of rows.
-/// Rows out of order also require a stable sort of their indices.
-///
 /// ```
+/// # fn main() -> Result<(), &'static str> {
 /// use doodle_engine::chart::{Series, stack};
 /// let rows = stack(&[Series::new("A", &[3.0]), Series::new("B", &[2.0])]);
-/// let point = rows[1].runs().next().unwrap()[0];
+/// let point = rows[1].runs().flatten().next().ok_or("missing reading")?;
 /// assert_eq!((point.base, point.top), (3.0, 5.0));
+/// # Ok(())
+/// # }
 /// ```
 pub fn stack(series: &[Series]) -> Vec<PreparedSeries> {
-    let mut totals: Vec<Total> = Vec::new();
-    let mut rows = Vec::with_capacity(series.len());
-    for (index, row) in series.iter().enumerate() {
-        let samples = row.samples();
-        let mut merged = Vec::with_capacity(totals.len() + samples.len());
-        let mut previous = totals.into_iter().peekable();
-        let mut visit = |sample: Sample| {
-            let x = sample.x;
-            if !x.is_finite() {
-                return None;
-            }
-            while let Some(lower) = previous.next_if(|t| t.x < x) {
-                merged.push(lower);
-            }
-            let mut total = previous.next_if(|t| t.x == x).unwrap_or(Total {
-                x,
-                positive: 0.0,
-                negative: 0.0,
-            });
-            let heights = sample.y.and_then(|y| total.add(y));
-            merged.push(total);
-            heights
-        };
-        let prepared = if row.0.ascending {
-            PreparedSeries::build(index, samples, |_, s| visit(s))
-        } else {
-            let mut order: Vec<_> = (0..samples.len())
-                .filter(|&i| samples[i].x.is_finite())
-                .collect();
-            order.sort_by(|&a, &b| samples[a].x.partial_cmp(&samples[b].x).expect("finite x"));
-            let mut heights = vec![None; samples.len()];
-            for i in order {
-                heights[i] = visit(samples[i]);
-            }
-            PreparedSeries::build(index, samples, |i, _| heights[i])
-        };
-        rows.push(prepared);
-        merged.extend(previous);
-        totals = merged;
+    if shares_x(series) {
+        stack_by_index(series)
+    } else {
+        stack_by_x(series)
     }
-    rows
 }
 
+fn stack_by_index(series: &[Series]) -> Vec<PreparedSeries> {
+    let mut totals = Vec::new();
+    series
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let samples = row.samples();
+            totals.resize_with(totals.len().max(samples.len()), Total::default);
+            PreparedSeries::build(index, samples, |i, sample| totals[i].add(sample.y?))
+        })
+        .collect()
+}
+
+fn stack_by_x(series: &[Series]) -> Vec<PreparedSeries> {
+    let mut order = Vec::new();
+    let mut heights = Vec::with_capacity(series.len());
+    for (row, samples) in series.iter().map(Series::samples).enumerate() {
+        heights.push(vec![None; samples.len()]);
+        for (i, sample) in samples.iter().enumerate() {
+            if sample.x.is_finite() {
+                order.push((sample.x, row, i));
+            }
+        }
+    }
+
+    // Equal x must keep source order. total_cmp would put -0.0 before 0.0.
+    order.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("finite x"));
+    let mut totals = Vec::new();
+    for at_x in order.chunk_by(|a, b| a.0 == b.0) {
+        totals.clear();
+        for in_row in at_x.chunk_by(|a, b| a.1 == b.1) {
+            totals.resize_with(totals.len().max(in_row.len()), Total::default);
+            for (turn, &(_, row, i)) in in_row.iter().enumerate() {
+                if let Some(y) = series[row].samples()[i].y {
+                    heights[row][i] = totals[turn].add(y);
+                }
+            }
+        }
+    }
+
+    series
+        .iter()
+        .zip(heights)
+        .enumerate()
+        .map(|(index, (row, heights))| {
+            PreparedSeries::build(index, row.samples(), |i, _| heights[i])
+        })
+        .collect()
+}
+
+fn shares_x(series: &[Series]) -> bool {
+    let longest = series
+        .iter()
+        .map(Series::samples)
+        .max_by_key(|samples| samples.len())
+        .unwrap_or_default();
+    series
+        .iter()
+        .all(|row| row.samples().iter().zip(longest).all(|(a, b)| a.x == b.x))
+}
+
+#[derive(Default)]
 struct Total {
-    x: f64,
     positive: f64,
     negative: f64,
 }
@@ -195,5 +223,38 @@ impl Total {
         }
         *sum = top;
         Some((base, top))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Sample, Series, shares_x};
+
+    #[test]
+    fn shared_x_requires_each_row_to_match_the_start_of_the_longest() {
+        let row = |xs: &[f64]| {
+            let samples: Vec<_> = xs.iter().map(|&x| Sample { x, y: Some(1.0) }).collect();
+            Series::numbers("", &samples)
+        };
+        for (a, b, expected) in [
+            (&[1.0, 2.0][..], &[1.0, 2.0][..], true),
+            (&[2.0, 1.0, 2.0], &[2.0, 1.0, 2.0], true),
+            (&[1.0], &[1.0, 2.0], true),
+            (&[], &[1.0], true),
+            (&[1.0, f64::INFINITY], &[1.0, f64::INFINITY], true),
+            (&[0.0], &[-0.0], true),
+            (&[1.0, 3.0], &[1.0, 2.0], false),
+            (&[2.0], &[1.0, 2.0], false),
+            (&[f64::NAN], &[f64::NAN], false),
+        ] {
+            for (first, second) in [(a, b), (b, a)] {
+                let rows = [row(first), row(second)];
+                assert_eq!(shares_x(&rows), expected, "{first:?} and {second:?}");
+            }
+        }
+        assert!(shares_x(&[]));
+        assert!(!shares_x(&[row(&[f64::NAN])]));
+        let divergent = [row(&[1.0]), row(&[1.0, 2.0]), row(&[1.0, 3.0])];
+        assert!(!shares_x(&divergent));
     }
 }

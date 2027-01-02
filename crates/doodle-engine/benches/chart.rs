@@ -117,7 +117,7 @@ fn stack_input(offset: usize, rotation: usize) -> Vec<Series> {
                 })
                 .collect();
             points[9_999].x = f64::INFINITY;
-            points.rotate_left(rotation);
+            points.rotate_left(rotation * row);
             Series::numbers("row", &points)
         })
         .collect()
@@ -148,9 +148,29 @@ fn stacking(c: &mut Criterion) {
         let point = rows[9]
             .runs()
             .flatten()
-            .find(|p| p.index == 5 - rotation)
+            .find(|p| p.index == (10_005 - 9 * rotation) % 10_000)
             .unwrap();
         assert_eq!(point.top, if shared { -20.0 } else { -2.0 });
+        group.bench_function(name, |b| b.iter(|| stack(black_box(&input))));
+    }
+
+    for (name, offset, top) in [
+        ("stack_many_shared", 0, 1_000.0),
+        ("stack_many_apart", 1, 1.0),
+    ] {
+        let input: Vec<_> = (0..1_000)
+            .map(|row| {
+                let samples: [_; 100] = std::array::from_fn(|i| Sample {
+                    x: (i * 1_000 + row * offset) as f64,
+                    y: Some(1.0),
+                });
+                Series::numbers("row", &samples)
+            })
+            .collect();
+        let rows = stack(&input);
+        assert_eq!(rows.len(), 1_000);
+        let last = rows[999].runs().flatten().last().expect("last reading");
+        assert_eq!((last.index, last.top), (99, top));
         group.bench_function(name, |b| b.iter(|| stack(black_box(&input))));
     }
 }
